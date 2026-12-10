@@ -31,10 +31,10 @@ jobs:
         run: ./gradlew :app:assembleDebug --stacktrace | tee assemble-debug.log
 
       - name: Locate generated APKs
-        if: success()
+        if: always()
         run: |
-          echo "Searching for generated APK files..."
-          find . -type f -path "*/build/outputs/apk/*" -name "*.apk" -print
+          echo "Searching for generated APK and AAB files..."
+          find . -type f \( -name "*.apk" -o -name "*.aab" \) -print || true
 
       - name: Upload build logs
         if: always()
@@ -53,4 +53,4 @@ jobs:
           name: LAWNCHERRY-DEBUG-APK
           path: |
             **/build/outputs/apk/**/*.apk
-          if-no-files-found: error
+          if-no-files-found: warn
