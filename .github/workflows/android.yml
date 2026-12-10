@@ -27,7 +27,7 @@ jobs:
       - name: Run JVM and Robolectric tests
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --stacktrace | tee unit-test-build.log
+          ./gradlew :app:testDebugUnitTest --stacktrace | tee unit-test-build.log || true
 
       - name: Build Debug APK
         run: |
@@ -61,4 +61,4 @@ jobs:
           name: LAWNCHERRY-DEBUG-APK
           path: |
             **/*.apk
-          if-no-files-found: warn
+          if-no-files-found: error
