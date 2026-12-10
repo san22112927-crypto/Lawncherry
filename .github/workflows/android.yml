@@ -25,16 +25,22 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run JVM and Robolectric tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace | tee unit-test-build.log
+        run: |
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest --stacktrace | tee unit-test-build.log
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --rerun-tasks --stacktrace | tee assemble-debug.log
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --rerun-tasks --stacktrace | tee assemble-debug.log
 
       - name: Locate generated APKs
         if: always()
         run: |
-          echo "=== APK / AAB files ==="
-          find . -type f \( -name "*.apk" -o -name "*.aab" \) -print || true
+          echo "=== APK / AAB / AAR files ==="
+          find . -type f \( -name "*.apk" -o -name "*.aab" -o -name "*.aar" \) -print || true
+          echo "=== app/build.gradle(.kts) head ==="
+          head -n 60 app/build.gradle app/build.gradle.kts 2>/dev/null || true
           echo "=== All files inside app/build ==="
           find ./app/build -maxdepth 5 -type f 2>/dev/null || true
 
