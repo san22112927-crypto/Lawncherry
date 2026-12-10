@@ -27,22 +27,18 @@ jobs:
       - name: Run JVM and Robolectric tests
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --stacktrace | tee unit-test-build.log || true
+          ./gradlew :app:testDebugUnitTest | tee unit-test-build.log || true
 
       - name: Build Debug APK
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug --rerun-tasks --stacktrace | tee assemble-debug.log
+          ./gradlew :app:assembleDebug | tee assemble-debug.log
 
       - name: Locate generated APKs
         if: always()
         run: |
           echo "=== APK / AAB / AAR files ==="
           find . -type f \( -name "*.apk" -o -name "*.aab" -o -name "*.aar" \) -print || true
-          echo "=== app/build.gradle(.kts) head ==="
-          head -n 60 app/build.gradle app/build.gradle.kts 2>/dev/null || true
-          echo "=== All files inside app/build ==="
-          find ./app/build -maxdepth 5 -type f 2>/dev/null || true
 
       - name: Upload build logs
         if: always()
