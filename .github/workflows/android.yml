@@ -33,8 +33,10 @@ jobs:
       - name: Locate generated APKs
         if: always()
         run: |
-          echo "Searching for generated APK and AAB files..."
+          echo "Searching for all APK and AAB files in repository..."
           find . -type f \( -name "*.apk" -o -name "*.aab" \) -print || true
+          echo "Listing any outputs directories..."
+          find . -type d -path "*/build/outputs*" -exec ls -la {} + 2>/dev/null || true
 
       - name: Upload build logs
         if: always()
@@ -52,5 +54,5 @@ jobs:
         with:
           name: LAWNCHERRY-DEBUG-APK
           path: |
-            **/build/outputs/apk/**/*.apk
+            **/*.apk
           if-no-files-found: warn
