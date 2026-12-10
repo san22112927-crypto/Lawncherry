@@ -28,15 +28,15 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest --stacktrace | tee unit-test-build.log
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace | tee assemble-debug.log
+        run: ./gradlew :app:assembleDebug --rerun-tasks --stacktrace | tee assemble-debug.log
 
       - name: Locate generated APKs
         if: always()
         run: |
-          echo "Searching for all APK and AAB files in repository..."
+          echo "=== APK / AAB files ==="
           find . -type f \( -name "*.apk" -o -name "*.aab" \) -print || true
-          echo "Listing any outputs directories..."
-          find . -type d -path "*/build/outputs*" -exec ls -la {} + 2>/dev/null || true
+          echo "=== All files inside app/build ==="
+          find ./app/build -maxdepth 5 -type f 2>/dev/null || true
 
       - name: Upload build logs
         if: always()
