@@ -53,6 +53,7 @@ data class PlacedWidgetEntity(
   val leftOrder: Int = 0,
   val shapeStyle: String = "ROUNDED",
   val orientation: String = "HORIZONTAL",
+  val placementArea: String = if (showOnHome) "HOME_SCREEN" else "WIDGET_CLOSET",
 )
 
 @Entity(tableName = "theme_presets")
@@ -89,6 +90,8 @@ data class AppFolderEntity(
   val accentColorArgb: Long = 0xFFFFFFFF,
   val showLabels: Boolean = true,
   val sortOrder: Int = 0,
+  val showInCloset: Boolean = true,
+  val showOnHome: Boolean = false,
 )
 
 @Entity(tableName = "app_usage_rules")
@@ -198,7 +201,7 @@ interface AppUsageRuleDao {
     AppFolderEntity::class,
     AppUsageRuleEntity::class,
   ],
-  version = 5,
+  version = 6,
   exportSchema = false,
 )
 abstract class RapidsDatabase : RoomDatabase() {
@@ -237,6 +240,16 @@ abstract class RapidsDatabase : RoomDatabase() {
         }
       }
 
+    private val MIGRATION_5_6 =
+      object : androidx.room.migration.Migration(5, 6) {
+        override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE placed_widgets ADD COLUMN placementArea TEXT NOT NULL DEFAULT 'WIDGET_CLOSET'")
+          db.execSQL("UPDATE placed_widgets SET placementArea = CASE WHEN showOnHome = 1 THEN 'HOME_SCREEN' ELSE 'WIDGET_CLOSET' END")
+          db.execSQL("ALTER TABLE app_folders ADD COLUMN showInCloset INTEGER NOT NULL DEFAULT 1")
+          db.execSQL("ALTER TABLE app_folders ADD COLUMN showOnHome INTEGER NOT NULL DEFAULT 0")
+        }
+      }
+
     fun getInstance(context: Context): RapidsDatabase =
       instance
         ?: synchronized(this) {
@@ -246,7 +259,7 @@ abstract class RapidsDatabase : RoomDatabase() {
                 RapidsDatabase::class.java,
                 "rapids_launcher.db",
               )
-              .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+              .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
               .fallbackToDestructiveMigration(dropAllTables = true)
               .build()
               .also { instance = it }

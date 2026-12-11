@@ -21,7 +21,7 @@ class RapidsApplication : Application() {
   }
 
   val installedAppsRepository: InstalledAppsRepository by lazy {
-    InstalledAppsRepository(applicationContext, database.appCustomizationDao())
+    InstalledAppsRepository(applicationContext, database.appCustomizationDao(), settingsRepository)
   }
 
   val appFoldersRepository: AppFoldersRepository by lazy {

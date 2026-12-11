@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,12 +12,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,6 +50,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,6 +63,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -70,6 +77,9 @@ import com.example.ui.theme.toFontFamily
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private sealed interface DrawerListEntry {
   val key: String
@@ -121,6 +131,7 @@ fun AppListOverlay(
   onRenameApp: (InstalledApp, String?) -> Unit,
   onHideApp: (InstalledApp) -> Unit,
   onSetCustomIcon: (InstalledApp, String?, android.net.Uri?) -> Unit,
+  onSaveCroppedIcon: ((InstalledApp, android.net.Uri, Float, Float, Float) -> Unit)? = null,
   onImportIconUrl: (InstalledApp, String) -> Unit = { _, _ -> },
   onSetCustomIconShape: (InstalledApp, WidgetShape?) -> Unit = { _, _ -> },
   onAppInfo: (InstalledApp) -> Unit,
@@ -143,26 +154,19 @@ fun AppListOverlay(
 
   AnimatedVisibility(visible = visible, enter = enterAnim, exit = exitAnim, modifier = modifier) {
     val appsByPkg = remember(allApps) { allApps.associateBy { it.packageName } }
-    val filteredApps =
-      remember(apps, targetLetterFilter, appListSettings.listOrder) {
-        val base =
-          if (!targetLetterFilter.isNullOrBlank()) {
-            val matching = apps.filter { it.indexLetter == targetLetterFilter }
-            if (matching.isNotEmpty()) matching else apps
-          } else {
-            apps
-          }
+    // Always keep the full A-Z list continuous so opening or tapping a letter jumps cleanly without hiding other apps.
+    val orderedApps =
+      remember(apps, appListSettings.listOrder) {
         if (appListSettings.listOrder == AppListOrder.REVERSE_ALPHABETICAL) {
-          base.sortedByDescending { it.displayName.lowercase() }
+          apps.sortedByDescending { it.displayName.lowercase() }
         } else {
-          base
+          apps
         }
       }
 
     val drawerEntries =
-      remember(filteredApps, targetLetterFilter, appListSettings.showSectionHeaders, appListSettings.listOrder) {
-        val includeSBlock = targetLetterFilter.isNullOrBlank() || targetLetterFilter == "S"
-        val groups = filteredApps.groupBy { it.indexLetter }
+      remember(orderedApps, appListSettings.showSectionHeaders, appListSettings.listOrder) {
+        val groups = orderedApps.groupBy { it.indexLetter }
         val orderedLetters =
           buildList {
             val baseOrder =
@@ -172,7 +176,7 @@ fun AppListOverlay(
                 ('A'..'Z').map { it.toString() } + listOf("#")
               }
             baseOrder.forEach { l ->
-              if (groups.containsKey(l) || (l == "S" && includeSBlock)) {
+              if (groups.containsKey(l) || l == "S") {
                 add(l)
               }
             }
@@ -184,7 +188,7 @@ fun AppListOverlay(
               add(DrawerListEntry.SectionHeader(letter))
             }
             val appsInLetter = groups[letter].orEmpty()
-            if (letter == "S" && includeSBlock) {
+            if (letter == "S") {
               // Place Safety & Settings neatly inside the 'S' alphabet block
               val allInS =
                 appsInLetter.sortedWith(
@@ -243,8 +247,16 @@ fun AppListOverlay(
     val density = LocalDensity.current
 
     val currentScrubLetter = scrubLetterState.value
-    LaunchedEffect(scrubRequestSeq, currentScrubLetter, drawerEntries.size) {
-      if (currentScrubLetter != null && drawerEntries.isNotEmpty()) {
+    LaunchedEffect(visible, targetLetterFilter, drawerEntries.isEmpty()) {
+      if (visible && !targetLetterFilter.isNullOrBlank() && drawerEntries.isNotEmpty()) {
+        val targetIdx = resolveNearestIndex(targetLetterFilter)
+        if (targetIdx >= 0) {
+          listState.scrollToItem(targetIdx)
+        }
+      }
+    }
+    LaunchedEffect(scrubRequestSeq, currentScrubLetter, drawerEntries.isEmpty()) {
+      if (visible && currentScrubLetter != null && drawerEntries.isNotEmpty()) {
         val targetIdx = resolveNearestIndex(currentScrubLetter)
         if (targetIdx >= 0) {
           listState.scrollToItem(targetIdx)
@@ -331,16 +343,15 @@ fun AppListOverlay(
         if (alphabetSettings.enabled && alphabetSettings.position == AlphabetPosition.LEFT) 58.dp else 18.dp
       val horizontalPaddingEnd =
         if (alphabetSettings.enabled && alphabetSettings.position == AlphabetPosition.RIGHT) 58.dp else 18.dp
-      val gridTopPadding = if (!targetLetterFilter.isNullOrBlank()) 52.dp else 10.dp
 
       LazyColumn(
         state = listState,
         reverseLayout = appListSettings.listOrder == AppListOrder.BOTTOM_UP,
         modifier = Modifier.fillMaxSize().testTag("app_drawer_list"),
-        contentPadding = PaddingValues(start = horizontalPaddingStart, end = horizontalPaddingEnd, top = gridTopPadding, bottom = 84.dp),
+        contentPadding = PaddingValues(start = horizontalPaddingStart, end = horizontalPaddingEnd, top = 10.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(appListSettings.spacingDp.dp),
       ) {
-        if (filteredApps.isEmpty()) {
+        if (orderedApps.isEmpty()) {
           item(key = "empty_notice_banner") {
             Column(
               modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
@@ -452,17 +463,6 @@ fun AppListOverlay(
           }
         }
       }
-
-      if (!targetLetterFilter.isNullOrBlank()) {
-        AssistChip(
-          onClick = onClearLetterFilter,
-          label = { Text("Showing $targetLetterFilter • Show All A–Z") },
-          leadingIcon = { Icon(Icons.Rounded.FilterList, contentDescription = null, modifier = Modifier.size(16.dp)) },
-          modifier =
-            Modifier.align(Alignment.TopStart)
-              .padding(start = horizontalPaddingStart, top = 6.dp),
-        )
-      }
     }
 
     // Long-press app action dialog
@@ -551,6 +551,7 @@ fun AppListOverlay(
         iconCacheVersion = iconCacheVersion,
         onGetCachedIcon = onGetCachedIcon,
         onSetCustomIcon = onSetCustomIcon,
+        onSaveCroppedIcon = onSaveCroppedIcon,
         onImportIconUrl = onImportIconUrl,
         onSetCustomIconShape = onSetCustomIconShape,
         onDismiss = { iconPickerAppKey = null },
@@ -613,34 +614,19 @@ private fun AlphabetSectionBlockHeader(
         .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 2.dp)
         .testTag("section_header_$letter"),
   ) {
-    Surface(
-      shape = CircleShape,
-      color = accentColor.copy(alpha = 0.16f),
-      modifier = Modifier.border(0.75.dp, accentColor.copy(alpha = 0.35f), CircleShape),
-    ) {
-      Text(
-        text = letter,
-        style =
-          TextStyle(
-            fontFamily = fontFamily,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.4.sp,
-            color = accentColor,
-            shadow = textShadow,
-          ),
-        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-      )
-    }
-    if (settings.alignment == ListAlignment.START) {
-      Spacer(Modifier.width(10.dp))
-      Box(
-        modifier =
-          Modifier.weight(1f)
-            .height(1.dp)
-            .background(accentColor.copy(alpha = 0.18f))
-      )
-    }
+    Text(
+      text = letter,
+      style =
+        TextStyle(
+          fontFamily = fontFamily,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Bold,
+          letterSpacing = 1.6.sp,
+          color = accentColor,
+          shadow = textShadow,
+        ),
+      modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+    )
   }
 }
 
@@ -1115,6 +1101,7 @@ fun AppIconCustomizerDialog(
   iconCacheVersion: Int,
   onGetCachedIcon: (InstalledApp) -> ImageBitmap?,
   onSetCustomIcon: (InstalledApp, String?, android.net.Uri?) -> Unit,
+  onSaveCroppedIcon: ((InstalledApp, android.net.Uri, Float, Float, Float) -> Unit)? = null,
   onImportIconUrl: (InstalledApp, String) -> Unit,
   onSetCustomIconShape: (InstalledApp, WidgetShape?) -> Unit,
   onDismiss: () -> Unit,
@@ -1129,12 +1116,17 @@ fun AppIconCustomizerDialog(
     }
   var pickerTab by remember { mutableIntStateOf(0) }
   var iconUrlInput by remember(app.key) { mutableStateOf("") }
+  var pendingCropUri by remember { mutableStateOf<android.net.Uri?>(null) }
 
   val customPhotoLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
       if (uri != null) {
-        onSetCustomIcon(app, null, uri)
-        onDismiss()
+        if (onSaveCroppedIcon != null) {
+          pendingCropUri = uri
+        } else {
+          onSetCustomIcon(app, null, uri)
+          onDismiss()
+        }
       }
     }
 
@@ -1472,6 +1464,190 @@ fun AppIconCustomizerDialog(
     },
     dismissButton = {
       TextButton(onClick = onDismiss) { Text("Close") }
+    },
+  )
+
+  val cropUri = pendingCropUri
+  if (cropUri != null && onSaveCroppedIcon != null) {
+    CustomIconCropDialog(
+      app = app,
+      imageUri = cropUri,
+      onApply = { offX, offY, zoom ->
+        onSaveCroppedIcon(app, cropUri, offX, offY, zoom)
+        pendingCropUri = null
+        onDismiss()
+      },
+      onCancel = { pendingCropUri = null },
+    )
+  }
+}
+
+@Composable
+private fun CustomIconCropDialog(
+  app: InstalledApp,
+  imageUri: android.net.Uri,
+  onApply: (offsetXFraction: Float, offsetYFraction: Float, zoomScale: Float) -> Unit,
+  onCancel: () -> Unit,
+) {
+  val context = LocalContext.current
+  val density = LocalDensity.current
+  var previewBitmap by remember(imageUri) { mutableStateOf<Bitmap?>(null) }
+  var loadFailed by remember(imageUri) { mutableStateOf(false) }
+
+  LaunchedEffect(imageUri) {
+    val bmp =
+      withContext(Dispatchers.IO) {
+        runCatching {
+          val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+          context.contentResolver.openInputStream(imageUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+          val maxD = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+          var sample = 1
+          while (maxD / sample > 768) sample *= 2
+          context.contentResolver.openInputStream(imageUri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+          }
+        }.getOrNull()
+      }
+    previewBitmap = bmp
+    loadFailed = (bmp == null)
+  }
+
+  var zoomScale by remember(imageUri) { mutableFloatStateOf(1.1f) }
+  var offsetXFraction by remember(imageUri) { mutableFloatStateOf(0f) }
+  var offsetYFraction by remember(imageUri) { mutableFloatStateOf(0f) }
+
+  val targetShape = resolveWidgetShape(app.customIconShape ?: WidgetShape.ROUNDED, 18f)
+  val boxSizeDp = 216.dp
+  val boxSizePx = with(density) { boxSizeDp.toPx() }
+
+  AlertDialog(
+    onDismissRequest = onCancel,
+    modifier = Modifier.testTag("custom_icon_crop_dialog"),
+    title = {
+      Column {
+        Text("Crop & Frame Icon")
+        Text(
+          "Drag to position • Pinch slider to zoom inside icon shape",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    },
+    text = {
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier =
+            Modifier.size(boxSizeDp)
+              .clip(targetShape)
+              .background(MaterialTheme.colorScheme.surfaceVariant)
+              .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f), targetShape)
+              .pointerInput(imageUri, boxSizePx) {
+                detectDragGestures { change, dragAmount ->
+                  change.consume()
+                  val bmp = previewBitmap ?: return@detectDragGestures
+                  val srcW = bmp.width.toFloat().coerceAtLeast(1f)
+                  val srcH = bmp.height.toFloat().coerceAtLeast(1f)
+                  val baseScale = maxOf(boxSizePx / srcW, boxSizePx / srcH) * zoomScale.coerceIn(1f, 4f)
+                  val drawnW = srcW * baseScale
+                  val drawnH = srcH * baseScale
+                  val maxShiftX = ((drawnW - boxSizePx) / 2f).coerceAtLeast(1f)
+                  val maxShiftY = ((drawnH - boxSizePx) / 2f).coerceAtLeast(1f)
+                  offsetXFraction = (offsetXFraction + dragAmount.x / maxShiftX).coerceIn(-1f, 1f)
+                  offsetYFraction = (offsetYFraction + dragAmount.y / maxShiftY).coerceIn(-1f, 1f)
+                }
+              },
+        ) {
+          val bmp = previewBitmap
+          if (bmp != null) {
+            val imgBmp = remember(bmp) { bmp.asImageBitmap() }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+              val srcW = bmp.width.toFloat().coerceAtLeast(1f)
+              val srcH = bmp.height.toFloat().coerceAtLeast(1f)
+              val baseScale = maxOf(size.width / srcW, size.height / srcH) * zoomScale.coerceIn(1f, 4f)
+              val drawnW = srcW * baseScale
+              val drawnH = srcH * baseScale
+              val maxShiftX = ((drawnW - size.width) / 2f).coerceAtLeast(0f)
+              val maxShiftY = ((drawnH - size.height) / 2f).coerceAtLeast(0f)
+              val left = (size.width - drawnW) / 2f + (offsetXFraction.coerceIn(-1f, 1f) * maxShiftX)
+              val top = (size.height - drawnH) / 2f + (offsetYFraction.coerceIn(-1f, 1f) * maxShiftY)
+              drawImage(
+                image = imgBmp,
+                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                dstSize = IntSize(drawnW.roundToInt().coerceAtLeast(1), drawnH.roundToInt().coerceAtLeast(1)),
+                filterQuality = FilterQuality.High,
+              )
+              // Center alignment guides
+              drawLine(
+                color = Color.White.copy(alpha = 0.28f),
+                start = Offset(size.width / 2f, 0f),
+                end = Offset(size.width / 2f, size.height),
+                strokeWidth = 1.5f,
+              )
+              drawLine(
+                color = Color.White.copy(alpha = 0.28f),
+                start = Offset(0f, size.height / 2f),
+                end = Offset(size.width, size.height / 2f),
+                strokeWidth = 1.5f,
+              )
+            }
+          } else if (loadFailed) {
+            Text(
+              "Unable to decode image",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+              textAlign = TextAlign.Center,
+            )
+          } else {
+            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+          }
+        }
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text("Zoom", style = MaterialTheme.typography.labelMedium)
+            Text("${"%.1f".format(zoomScale)}x", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+          }
+          Slider(
+            value = zoomScale,
+            onValueChange = { zoomScale = it },
+            valueRange = 1f..4f,
+            modifier = Modifier.testTag("crop_zoom_slider"),
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        enabled = !loadFailed,
+        onClick = { onApply(offsetXFraction, offsetYFraction, zoomScale) },
+        modifier = Modifier.testTag("crop_apply_btn"),
+      ) {
+        Text("Apply")
+      }
+    },
+    dismissButton = {
+      Row {
+        TextButton(
+          onClick = {
+            zoomScale = 1f
+            offsetXFraction = 0f
+            offsetYFraction = 0f
+          }
+        ) {
+          Text("Reset")
+        }
+        TextButton(onClick = onCancel) {
+          Text("Cancel")
+        }
+      }
     },
   )
 }

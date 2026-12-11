@@ -55,25 +55,43 @@ private fun buildTintedDarkColorScheme(accentColor: Color): ColorScheme {
   )
 }
 
-private val RapidsLightColorScheme =
-  lightColorScheme(
-    primary = LightInk,
-    onPrimary = LightSurface,
-    primaryContainer = LightSurfaceHigh,
+private fun buildTintedLightColorScheme(accentColor: Color): ColorScheme {
+  val safeAccent =
+    if (accentColor.luminance() > 0.72f) lerp(accentColor, LightInk, 0.45f)
+    else accentColor
+  val onPrimaryColor = if (safeAccent.luminance() > 0.55f) Color(0xFF0A0B0D) else Color.White
+  val bg = lerp(LightCanvas, safeAccent, 0.03f)
+  val surf = lerp(LightSurface, safeAccent, 0.04f)
+  val surfHigh = lerp(LightSurfaceHigh, safeAccent, 0.08f)
+  val primaryContainerColor = lerp(LightSurfaceHigh, safeAccent, 0.22f)
+
+  return lightColorScheme(
+    primary = safeAccent,
+    onPrimary = onPrimaryColor,
+    primaryContainer = primaryContainerColor,
     onPrimaryContainer = LightInk,
     secondary = Color(0xFF059669),
     onSecondary = Color.White,
+    secondaryContainer = lerp(LightSurfaceHigh, Color(0xFF059669), 0.16f),
+    onSecondaryContainer = LightInk,
     tertiary = Color(0xFFD97706),
     onTertiary = Color.White,
-    background = LightCanvas,
+    background = bg,
     onBackground = LightInk,
-    surface = LightSurface,
+    surface = surf,
     onSurface = LightInk,
-    surfaceVariant = LightSurfaceHigh,
+    surfaceVariant = surfHigh,
     onSurfaceVariant = LightMuted,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = surf,
+    surfaceContainer = lerp(surf, surfHigh, 0.45f),
+    surfaceContainerHigh = surfHigh,
+    surfaceContainerHighest = lerp(surfHigh, safeAccent, 0.12f),
     outline = Color(0x240A0B0D),
+    outlineVariant = Color(0x140A0B0D),
     error = Color(0xFFE11D48),
   )
+}
 
 @Composable
 fun RapidsLauncherTheme(
@@ -89,7 +107,7 @@ fun RapidsLauncherTheme(
         if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
       }
       darkTheme -> remember(accentArgb) { buildTintedDarkColorScheme(Color(accentArgb.toInt())) }
-      else -> RapidsLightColorScheme
+      else -> remember(accentArgb) { buildTintedLightColorScheme(Color(accentArgb.toInt())) }
     }
 
   MaterialTheme(

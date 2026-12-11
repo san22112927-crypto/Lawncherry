@@ -12,6 +12,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -28,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -48,6 +51,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun resolveWidgetShape(shape: WidgetShape, radiusDp: Float): Shape =
   when (shape) {
@@ -98,6 +102,13 @@ fun WidgetLayer(
 
   val density = LocalDensity.current
   val containerDpW = with(density) { containerWidthPx.toDp().value }
+  var activeEditWidgetId by remember { mutableStateOf<Long?>(null) }
+
+  LaunchedEffect(widgets) {
+    if (activeEditWidgetId != null && widgets.none { it.id == activeEditWidgetId }) {
+      activeEditWidgetId = null
+    }
+  }
 
   val widgetSlots =
     remember(widgets) {
@@ -112,19 +123,25 @@ fun WidgetLayer(
   Box(modifier = modifier.fillMaxSize().testTag("widget_layer")) {
     widgetSlots.forEach { stackMembers ->
       val lead = stackMembers.first()
+      val isSlotEditing = editMode || activeEditWidgetId == lead.id
       key(lead.id, stackMembers.size) {
-        val widthFraction = lead.widthFraction.coerceIn(0.28f, 0.96f)
+        var liveXFrac by remember(lead.id, lead.xFraction) { mutableFloatStateOf(lead.xFraction) }
+        var liveYFrac by remember(lead.id, lead.yFraction) { mutableFloatStateOf(lead.yFraction) }
+        var liveWFrac by remember(lead.id, lead.widthFraction) { mutableFloatStateOf(lead.widthFraction) }
+        var liveHDp by remember(lead.id, lead.heightDp) { mutableFloatStateOf(lead.heightDp) }
+
+        val widthFraction = liveWFrac.coerceIn(0.28f, 0.96f)
         val widthDp = widthFraction * containerDpW
         val heightDp =
-          if (lead.widgetShape == WidgetShape.CIRCLE) minOf(widthDp, lead.heightDp.coerceIn(84f, 340f))
-          else lead.heightDp.coerceIn(68f, 400f)
+          if (lead.widgetShape == WidgetShape.CIRCLE) minOf(widthDp, liveHDp.coerceIn(84f, 340f))
+          else liveHDp.coerceIn(68f, 400f)
         val effectiveWidthDp =
           if (lead.widgetShape == WidgetShape.CIRCLE) heightDp
           else widthDp
 
         val maxXFrac = (1f - (effectiveWidthDp / containerDpW).coerceIn(0.15f, 0.96f)).coerceAtLeast(0.02f)
-        val xPx = (lead.xFraction.coerceIn(0f, maxXFrac) * containerWidthPx).roundToInt()
-        val yPx = (lead.yFraction.coerceIn(0.06f, 0.82f) * containerHeightPx).roundToInt()
+        val xPx = (liveXFrac.coerceIn(0f, maxXFrac) * containerWidthPx).roundToInt()
+        val yPx = (liveYFrac.coerceIn(0.06f, 0.82f) * containerHeightPx).roundToInt()
         val shape = resolveWidgetShape(lead.widgetShape, lead.cornerRadiusDp)
 
         Box(
@@ -144,18 +161,54 @@ fun WidgetLayer(
                   Modifier
                 }
               )
-              .then(
-                if (editMode) {
-                  Modifier.border(1.5.dp, Color.White.copy(alpha = 0.88f), shape)
-                    .pointerInput(lead.id, containerWidthPx, containerHeightPx, stackMembers.size) {
-                      detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        val newX = (lead.xFraction + dragAmount.x / containerWidthPx.toFloat()).coerceIn(0f, 0.80f)
-                        val newY = (lead.yFraction + dragAmount.y / containerHeightPx.toFloat()).coerceIn(0.06f, 0.82f)
-                        stackMembers.forEach { member ->
-                          onUpdateWidget(member.copy(xFraction = newX, yFraction = newY))
+              .pointerInput(lead.id, isSlotEditing) {
+                if (!isSlotEditing) {
+                  awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+                    val slop = viewConfiguration.touchSlop
+                    val startPos = down.position
+                    val timedOut =
+                      withTimeoutOrNull(longPressTimeout) {
+                        while (true) {
+                          val event = awaitPointerEvent(PointerEventPass.Initial)
+                          val ch = event.changes.firstOrNull { it.id == down.id } ?: break
+                          if (!ch.pressed) return@withTimeoutOrNull false
+                          if ((ch.position - startPos).getDistance() > slop) return@withTimeoutOrNull false
                         }
+                        false
                       }
+                    if (timedOut == null) {
+                      activeEditWidgetId = lead.id
+                      while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        ev.changes.forEach { it.consume() }
+                        if (ev.changes.none { it.pressed }) break
+                      }
+                    }
+                  }
+                }
+              }
+              .then(
+                if (isSlotEditing) {
+                  Modifier.border(1.75.dp, Color.White.copy(alpha = 0.90f), shape)
+                    .pointerInput(lead.id, containerWidthPx, containerHeightPx, stackMembers.size) {
+                      detectDragGestures(
+                        onDrag = { change, dragAmount ->
+                          change.consume()
+                          liveXFrac = (liveXFrac + dragAmount.x / containerWidthPx.toFloat()).coerceIn(0f, maxXFrac)
+                          liveYFrac = (liveYFrac + dragAmount.y / containerHeightPx.toFloat()).coerceIn(0.06f, 0.82f)
+                        },
+                        onDragEnd = {
+                          stackMembers.forEach { member ->
+                            onUpdateWidget(member.copy(xFraction = liveXFrac, yFraction = liveYFrac))
+                          }
+                        },
+                        onDragCancel = {
+                          liveXFrac = lead.xFraction
+                          liveYFrac = lead.yFraction
+                        },
+                      )
                     }
                 } else {
                   Modifier
@@ -182,35 +235,42 @@ fun WidgetLayer(
             onPlayWelcomeChime = onPlayWelcomeChime,
           )
 
-          if (editMode) {
-            // Top-right remove/unpin button
-            IconButton(
-              onClick = { onRemoveWidget(lead) },
-              modifier =
-                Modifier.align(Alignment.TopEnd)
-                  .padding(4.dp)
-                  .size(30.dp)
-                  .clip(CircleShape)
-                  .background(Color(0xFFE11D48)),
+          if (isSlotEditing) {
+            // Top-right remove/unpin button (with 48dp accessible hit area)
+            Box(
+              modifier = Modifier.align(Alignment.TopEnd).size(48.dp),
+              contentAlignment = Alignment.Center,
             ) {
-              Icon(Icons.Rounded.Close, contentDescription = "Remove widget", tint = Color.White, modifier = Modifier.size(16.dp))
+              IconButton(
+                onClick = {
+                  if (activeEditWidgetId == lead.id) activeEditWidgetId = null
+                  onRemoveWidget(lead)
+                },
+                modifier =
+                  Modifier.size(32.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE11D48))
+                    .testTag("remove_widget_btn_${lead.id}"),
+              ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Remove widget", tint = Color.White, modifier = Modifier.size(16.dp))
+              }
             }
 
-            // Bottom floating customization strip: Swap +, Shape, Orientation, Resize Handle
+            // Bottom floating customization strip: Swap +, Shape, Orientation
             Row(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(4.dp),
               modifier =
                 Modifier.align(Alignment.BottomCenter)
-                  .padding(start = 6.dp, end = 36.dp, bottom = 5.dp)
+                  .padding(start = 6.dp, end = 48.dp, bottom = 5.dp)
                   .clip(CircleShape)
                   .background(Color(0xDE07090D))
-                  .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                  .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                   .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
               IconButton(
                 onClick = { onPairWidgetInSlot(lead) },
-                modifier = Modifier.size(28.dp).testTag("pair_widget_btn_${lead.id}"),
+                modifier = Modifier.size(32.dp).testTag("pair_widget_btn_${lead.id}"),
               ) {
                 Icon(Icons.Rounded.SwapHoriz, contentDescription = "Pair swappable widget", tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
               }
@@ -220,13 +280,15 @@ fun WidgetLayer(
                   val nextShape = shapes[(lead.widgetShape.ordinal + 1) % shapes.size]
                   stackMembers.forEach { member -> onUpdateWidget(member.copy(widgetShape = nextShape)) }
                 },
-                modifier = Modifier.size(28.dp).testTag("shape_widget_btn_${lead.id}"),
+                modifier = Modifier.size(32.dp).testTag("shape_widget_btn_${lead.id}"),
               ) {
                 Icon(Icons.Rounded.Interests, contentDescription = "Cycle widget shape", tint = Color.White, modifier = Modifier.size(15.dp))
               }
               IconButton(
                 onClick = {
                   val updatedLead = nextOrientationPreset(lead)
+                  liveWFrac = updatedLead.widthFraction
+                  liveHDp = updatedLead.heightDp
                   stackMembers.forEach { member ->
                     onUpdateWidget(
                       member.copy(
@@ -237,42 +299,61 @@ fun WidgetLayer(
                     )
                   }
                 },
-                modifier = Modifier.size(28.dp).testTag("orient_widget_btn_${lead.id}"),
+                modifier = Modifier.size(32.dp).testTag("orient_widget_btn_${lead.id}"),
               ) {
                 Icon(Icons.Rounded.ScreenRotation, contentDescription = "Cycle widget orientation", tint = Color(0xFF60A5FA), modifier = Modifier.size(15.dp))
               }
             }
 
+            // Bottom-right Resize handle with full 48dp touch area
             Box(
               modifier =
                 Modifier.align(Alignment.BottomEnd)
-                  .padding(5.dp)
-                  .size(26.dp)
-                  .clip(CircleShape)
-                  .background(Color.White)
+                  .size(48.dp)
                   .pointerInput(lead.id, containerWidthPx) {
-                    detectDragGestures { change, dragAmount ->
-                      change.consume()
-                      val newW = (lead.widthFraction + dragAmount.x / containerWidthPx.toFloat()).coerceIn(0.28f, 0.96f)
-                      val newH = (lead.heightDp + dragAmount.y / density.density).coerceIn(68f, 400f)
-                      stackMembers.forEach { member ->
-                        onUpdateWidget(member.copy(widthFraction = newW, heightDp = newH))
-                      }
-                    }
-                  },
+                    detectDragGestures(
+                      onDrag = { change, dragAmount ->
+                        change.consume()
+                        liveWFrac = (liveWFrac + dragAmount.x / containerWidthPx.toFloat()).coerceIn(0.28f, 0.96f)
+                        liveHDp = (liveHDp + dragAmount.y / density.density).coerceIn(68f, 400f)
+                      },
+                      onDragEnd = {
+                        stackMembers.forEach { member ->
+                          onUpdateWidget(member.copy(widthFraction = liveWFrac, heightDp = liveHDp))
+                        }
+                      },
+                      onDragCancel = {
+                        liveWFrac = lead.widthFraction
+                        liveHDp = lead.heightDp
+                      },
+                    )
+                  }
+                  .testTag("resize_widget_btn_${lead.id}"),
               contentAlignment = Alignment.Center,
             ) {
-              Icon(Icons.Rounded.OpenInFull, contentDescription = "Resize widget", tint = Color(0xFF060709), modifier = Modifier.size(15.dp))
+              Box(
+                modifier = Modifier.size(28.dp).clip(CircleShape).background(Color.White),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(Icons.Rounded.OpenInFull, contentDescription = "Resize widget", tint = Color(0xFF060709), modifier = Modifier.size(15.dp))
+              }
             }
           }
         }
       }
     }
 
-    if (editMode) {
+    if (editMode || activeEditWidgetId != null) {
       FilledTonalButton(
-        onClick = onExitEditMode,
-        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp),
+        onClick = {
+          activeEditWidgetId = null
+          onExitEditMode()
+        },
+        modifier =
+          Modifier.align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 12.dp)
+            .testTag("done_editing_widget_btn"),
       ) {
         Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))

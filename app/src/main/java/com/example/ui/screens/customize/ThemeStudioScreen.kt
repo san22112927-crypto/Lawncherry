@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -30,11 +31,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.ThemeJsonCodec
+import com.example.model.ClockStyle
 import com.example.model.LiveWallpaperPreset
 import com.example.model.ModularTheme
 import com.example.model.ThemeModuleType
 import com.example.model.WallpaperSource
 import com.example.model.toComposeColor
+import com.example.ui.components.HomeClockView
+import com.example.ui.components.WallpaperCanvas
 import com.example.ui.theme.toFontFamily
 import com.example.viewmodel.LauncherUiState
 import com.example.viewmodel.LauncherViewModel
@@ -67,6 +71,11 @@ fun ThemeStudioScreen(
   var editingTheme by remember { mutableStateOf<ModularTheme?>(null) }
   var showImportDialog by remember { mutableStateOf(false) }
   var exportedJsonPreview by remember { mutableStateOf<ModularTheme?>(null) }
+  var preserveUserSetup by remember { mutableStateOf(true) }
+  val initialSettingsSnapshot = remember { state.settings }
+  var hasPendingRevert by remember { mutableStateOf(false) }
+  var previewW by remember { mutableIntStateOf(300) }
+  var previewH by remember { mutableIntStateOf(210) }
 
   val themeFileLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -112,6 +121,107 @@ fun ThemeStudioScreen(
       verticalArrangement = Arrangement.spacedBy(12.dp),
       contentPadding = PaddingValues(bottom = 28.dp),
     ) {
+      item(key = "live_theme_stage") {
+        val cur = state.settings
+        Surface(
+          shape = RoundedCornerShape(24.dp),
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          modifier = Modifier.fillMaxWidth().testTag("theme_studio_live_preview"),
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .height(176.dp)
+                  .clip(RoundedCornerShape(18.dp))
+                  .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                  .onSizeChanged {
+                    previewW = it.width
+                    previewH = it.height
+                  },
+            ) {
+              WallpaperCanvas(
+                wallpaper = cur.wallpaper,
+                clock = cur.clock,
+                clockTemporarilyHidden = false,
+                pauseAnimations = true,
+              ) {
+                if (cur.clock.style != ClockStyle.NONE) {
+                  HomeClockView(
+                    settings = cur.clock.copy(sizeSp = (cur.clock.sizeSp * 0.48f).coerceIn(16f, 38f)),
+                    containerWidthPx = previewW,
+                    containerHeightPx = previewH,
+                  )
+                }
+              }
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier =
+                  Modifier.align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(Color(0x9906080D))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+              ) {
+                Surface(shape = CircleShape, color = cur.clock.accentColorArgb.toComposeColor()) {
+                  Spacer(Modifier.size(10.dp))
+                }
+                Text(
+                  text = "${cur.uiSurface.displayName} • ${cur.clock.style.displayName} • ${cur.appList.font.displayName}",
+                  color = Color.White,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Medium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+            }
+
+            LabeledSwitchRow(
+              label = "Preserve My Setup (Colors & Surface)",
+              description = "Keeps your chosen clock style, fonts, wallpaper, and drawer layout intact when switching themes.",
+              checked = preserveUserSetup,
+              onCheckedChange = { preserveUserSetup = it },
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+              if (hasPendingRevert) {
+                OutlinedButton(
+                  onClick = {
+                    scope.launch {
+                      viewModel.settingsRepo.updateUiSurface(initialSettingsSnapshot.uiSurface)
+                      viewModel.settingsRepo.updateClock { initialSettingsSnapshot.clock }
+                      viewModel.settingsRepo.updateAppList { initialSettingsSnapshot.appList }
+                      viewModel.settingsRepo.updateAlphabetNav { initialSettingsSnapshot.alphabetNav }
+                      viewModel.settingsRepo.updateFloatingButton { initialSettingsSnapshot.floatingButton }
+                      viewModel.settingsRepo.updateMusicPlayer { initialSettingsSnapshot.musicPlayer }
+                      hasPendingRevert = false
+                      viewModel.showStatus("Reverted theme changes")
+                    }
+                  },
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Text("Cancel / Revert")
+                }
+              }
+              OutlinedButton(
+                onClick = {
+                  scope.launch {
+                    viewModel.settingsRepo.resetVisualSettings()
+                    hasPendingRevert = false
+                    viewModel.showStatus("Visual settings reset to defaults")
+                  }
+                },
+                modifier = Modifier.weight(1f),
+              ) {
+                Text("Reset Defaults")
+              }
+            }
+          }
+        }
+      }
+
       item(key = "mixer_banner") {
         Surface(
           shape = RoundedCornerShape(24.dp),
@@ -274,8 +384,14 @@ fun ThemeStudioScreen(
           partialModeCount = if (selectedMixModules.size == ThemeModuleType.entries.size) null else selectedMixModules.size,
           onApply = {
             scope.launch {
-              viewModel.settingsRepo.applyTheme(theme, selectedMixModules)
-              viewModel.showStatus("Applied ${theme.name} (${selectedMixModules.size} module(s))")
+              if (preserveUserSetup && selectedMixModules.size == ThemeModuleType.entries.size) {
+                viewModel.settingsRepo.applyThemePaletteAndSurface(theme)
+                viewModel.showStatus("Applied ${theme.name} palette & surface (setup preserved)")
+              } else {
+                viewModel.settingsRepo.applyTheme(theme, selectedMixModules)
+                viewModel.showStatus("Applied ${theme.name} (${selectedMixModules.size} module(s))")
+              }
+              hasPendingRevert = true
             }
           },
           onDuplicate = {

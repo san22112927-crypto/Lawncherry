@@ -81,6 +81,18 @@ fun ClockStudioScreen(
           modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
       }
+      OutlinedButton(
+        onClick = {
+          scope.launch {
+            viewModel.settingsRepo.updateClock { ClockSettings() }
+            viewModel.showStatus("Clock reset to defaults")
+          }
+        },
+        modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).height(32.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+      ) {
+        Text("Reset", fontSize = 11.sp, color = Color.White)
+      }
     }
 
     val clockFamilies = remember {

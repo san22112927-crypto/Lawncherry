@@ -19,9 +19,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.data.local.AppCustomizationDao
 import com.example.data.local.AppCustomizationEntity
+import com.example.data.preferences.SettingsRepository
 import com.example.model.AppShortcutInfo
 import com.example.model.InstalledApp
 import com.example.model.WidgetShape
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,12 +32,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class InstalledAppsRepository(
   private val context: Context,
   private val customizationDao: AppCustomizationDao,
+  private val settingsRepo: SettingsRepository? = null,
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
@@ -55,18 +60,23 @@ class InstalledAppsRepository(
     val key: String get() = "$packageName/$activityName"
   }
 
+  private val hiddenKeysFlow: Flow<Set<String>> =
+    settingsRepo?.hiddenAppKeysFlow ?: flowOf(emptySet())
+
   val appsFlow: Flow<List<InstalledApp>> =
-    combine(rawAppsFlow, customizationDao.observeAll()) { rawApps, customizations ->
+    combine(rawAppsFlow, customizationDao.observeAll(), hiddenKeysFlow) { rawApps, customizations, hiddenSet ->
       val customMap = customizations.associateBy { it.appKey }
-      rawApps
-        .map { raw ->
+      var hasCustomLabels = false
+      val mapped =
+        rawApps.map { raw ->
           val custom = customMap[raw.key]
+          if (!custom?.customLabel.isNullOrBlank()) hasCustomLabels = true
           InstalledApp(
             packageName = raw.packageName,
             activityName = raw.activityName,
             label = raw.label,
             customLabel = custom?.customLabel,
-            isHidden = custom?.isHidden ?: false,
+            isHidden = (raw.key in hiddenSet) || (custom?.isHidden == true),
             isLocked = custom?.isLocked ?: false,
             isZenRestricted = custom?.isZenRestricted ?: false,
             hideNotificationPreview = custom?.hideNotificationPreview,
@@ -77,12 +87,32 @@ class InstalledAppsRepository(
             isSystemApp = raw.isSystemApp,
           )
         }
-        .sortedBy { it.displayName.lowercase() }
+      if (hasCustomLabels) mapped.sortedBy { it.displayName.lowercase() } else mapped
     }
 
   init {
     registerPackageCallback()
     refreshApps()
+    migrateLegacyHiddenAppsIfNeeded()
+  }
+
+  private fun migrateLegacyHiddenAppsIfNeeded() {
+    val repo = settingsRepo ?: return
+    scope.launch {
+      if (repo.isHiddenMigratedFlow.first()) return@launch
+      val legacyHiddenKeys =
+        customizationDao.observeAll().first()
+          .filter { it.isHidden }
+          .map { it.appKey }
+          .toSet()
+      repo.migrateHiddenAppKeys(legacyHiddenKeys)
+      legacyHiddenKeys.forEach { key ->
+        val existing = customizationDao.getByKey(key)
+        if (existing != null && existing.isHidden) {
+          customizationDao.upsert(existing.copy(isHidden = false))
+        }
+      }
+    }
   }
 
   fun refreshApps() {
@@ -156,7 +186,10 @@ class InstalledAppsRepository(
     launcherApps?.registerCallback(
       object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String?, user: UserHandle?) {
-          if (packageName != null) evictPackageIcons(packageName)
+          if (packageName != null) {
+            evictPackageIcons(packageName)
+            cleanupRemovedPackage(packageName)
+          }
           refreshApps()
         }
 
@@ -178,6 +211,24 @@ class InstalledAppsRepository(
         }
       }
     )
+  }
+
+  private fun cleanupRemovedPackage(packageName: String) {
+    scope.launch {
+      settingsRepo?.removeHiddenKeysForPackage(packageName)
+      runCatching {
+        val current = customizationDao.observeAll().first()
+        current.filter { it.packageName == packageName }.forEach {
+          customizationDao.deleteByKey(it.appKey)
+        }
+      }
+      runCatching {
+        val safeName = packageName.replace('.', '_')
+        context.filesDir
+          .listFiles { f -> f.name.startsWith("icon_${safeName}") && f.name.endsWith(".png") }
+          ?.forEach { it.delete() }
+      }
+    }
   }
 
   private fun evictPackageIcons(packageName: String) {
@@ -219,7 +270,7 @@ class InstalledAppsRepository(
       }
     }
 
-    return results.distinctBy { it.key }
+    return results.distinctBy { it.key }.sortedBy { it.label.lowercase() }
   }
 
   /**
@@ -337,13 +388,25 @@ class InstalledAppsRepository(
     }
   }
 
+  fun buildUninstallIntent(packageName: String): Intent =
+    Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName, null)).apply {
+      putExtra(Intent.EXTRA_RETURN_RESULT, true)
+    }
+
+  fun isPackageInstalled(packageName: String): Boolean =
+    runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+      } else {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0)
+      }
+      true
+    }.getOrDefault(false)
+
   fun requestUninstall(packageName: String) {
     runCatching {
-      val intent =
-        Intent(Intent.ACTION_DELETE).apply {
-          data = Uri.fromParts("package", packageName, null)
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+      val intent = buildUninstallIntent(packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       context.startActivity(intent)
     }
   }
@@ -353,7 +416,15 @@ class InstalledAppsRepository(
   }
 
   suspend fun setHidden(app: InstalledApp, hidden: Boolean) {
-    updateCustomization(app) { it.copy(isHidden = hidden) }
+    if (settingsRepo != null) {
+      settingsRepo.setAppHidden(app.key, hidden)
+      val existing = customizationDao.getByKey(app.key)
+      if (existing != null && existing.isHidden) {
+        customizationDao.upsert(existing.copy(isHidden = false))
+      }
+    } else {
+      updateCustomization(app) { it.copy(isHidden = hidden) }
+    }
   }
 
   suspend fun setLocked(app: InstalledApp, locked: Boolean) {

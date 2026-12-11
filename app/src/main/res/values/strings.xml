@@ -11,6 +11,7 @@
     <string name="app_list_empty_title">No applications in this view</string>
     <string name="app_list_empty_subtitle">Clear the A–Z filter or unhide applications in Customize Studio.</string>
     <string name="customize_title">Customize</string>
+    <string name="customize_activity_label">LAWNCHER Customize</string>
     <string name="hidden_apps_title">Hidden Apps</string>
     <string name="theme_studio_title">Theme Studio</string>
     <string name="wallpaper_studio_title">Wallpaper Studio</string>

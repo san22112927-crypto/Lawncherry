@@ -799,6 +799,11 @@ data class ModularTheme(
   val musicPlayer: MusicPlayerSettings = MusicPlayerSettings(),
 )
 
+enum class WidgetPlacementArea(val displayName: String) {
+  HOME_SCREEN("Main Screen"),
+  WIDGET_CLOSET("Widget Closet"),
+}
+
 @Immutable
 data class AppFolder(
   val id: Long = 0L,
@@ -814,6 +819,8 @@ data class AppFolder(
   val accentColorArgb: Long = 0xFFFFFFFF,
   val showLabels: Boolean = true,
   val sortOrder: Int = 0,
+  val showInCloset: Boolean = true,
+  val showOnHome: Boolean = false,
 )
 
 @Immutable
@@ -840,6 +847,7 @@ data class PlacedWidget(
   val leftOrder: Int = 0,
   val widgetShape: WidgetShape = WidgetShape.ROUNDED,
   val orientation: WidgetOrientation = WidgetOrientation.HORIZONTAL,
+  val placementArea: WidgetPlacementArea = if (showOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET,
 )
 
 enum class WidgetType(val displayName: String) {

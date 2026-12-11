@@ -28,6 +28,8 @@ class AppFoldersRepository(
           accentColorArgb = entity.accentColorArgb,
           showLabels = entity.showLabels,
           sortOrder = entity.sortOrder,
+          showInCloset = entity.showInCloset,
+          showOnHome = entity.showOnHome,
         )
       }
     }
@@ -49,6 +51,8 @@ class AppFoldersRepository(
         accentColorArgb = 0xFF60A5FA,
         showLabels = true,
         sortOrder = 0,
+        showInCloset = true,
+        showOnHome = false,
       )
     )
     val secondary = visible.drop(4).take(4)
@@ -65,18 +69,27 @@ class AppFoldersRepository(
           accentColorArgb = 0xFF34D399,
           showLabels = true,
           sortOrder = 1,
+          showInCloset = true,
+          showOnHome = false,
         )
       )
     }
   }
 
-  suspend fun createFolder(name: String, packages: List<String> = emptyList()): Long {
+  suspend fun createFolder(
+    name: String,
+    packages: List<String> = emptyList(),
+    showInCloset: Boolean = true,
+    showOnHome: Boolean = false,
+  ): Long {
     val nextOrder = folderDao.count()
     return folderDao.insert(
       AppFolderEntity(
         name = name.trim().ifBlank { "New Folder" },
         packagesCsv = packages.distinct().joinToString(","),
         sortOrder = nextOrder,
+        showInCloset = showInCloset,
+        showOnHome = showOnHome,
       )
     )
   }
@@ -97,6 +110,8 @@ class AppFoldersRepository(
         accentColorArgb = folder.accentColorArgb,
         showLabels = folder.showLabels,
         sortOrder = folder.sortOrder,
+        showInCloset = folder.showInCloset,
+        showOnHome = folder.showOnHome,
       )
     )
   }

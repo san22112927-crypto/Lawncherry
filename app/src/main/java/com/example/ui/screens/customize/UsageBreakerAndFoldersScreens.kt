@@ -1,9 +1,13 @@
 package com.example.ui.screens.customize
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -12,10 +16,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.model.AppFolder
+import com.example.model.InstalledApp
+import com.example.model.toComposeColor
 import com.example.viewmodel.LauncherUiState
 import com.example.viewmodel.LauncherViewModel
 import kotlin.math.roundToInt
@@ -33,6 +45,36 @@ fun UsageBreakerSettingsScreen(
   var editingPkg by remember { mutableStateOf<String?>(null) }
 
   StudioScaffold(title = "Usage Breaker", onBack = onBack) {
+    // Live Mindful Pause Gate Preview
+    Surface(
+      shape = RoundedCornerShape(22.dp),
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      modifier =
+        Modifier.fillMaxWidth()
+          .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
+          .testTag("usage_breaker_preview"),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          Text(
+            text = if (cfg.enabled) "Live Intervention Preview" else "Interventions Paused (Preview)",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+        Text(
+          text = "Take a breath before opening guarded apps: ${cfg.pauseDelaySeconds}s pause • ${cfg.dailyScreenGoalMinutes}m daily goal",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          AssistChip(onClick = {}, label = { Text("Wait ${cfg.pauseDelaySeconds}s") })
+          AssistChip(onClick = {}, label = { Text("Stay Focused") })
+        }
+      }
+    }
+
     StudioCard(
       title = "Digital Wellbeing & Mindful Friction",
       subtitle = "Track daily launcher pauses and enforce gentle breathing countdowns before opening distracting apps—with zero invasive system permissions.",
@@ -182,6 +224,7 @@ fun AppFoldersSettingsScreen(
 ) {
   var showCreateDialog by remember { mutableStateOf(false) }
   var editingAppsForFolder by remember { mutableStateOf<AppFolder?>(null) }
+  val appsByPkg = remember(state.allApps) { state.allApps.associateBy { it.packageName } }
 
   StudioScaffold(
     title = "App Folders Studio",
@@ -193,8 +236,8 @@ fun AppFoldersSettingsScreen(
     },
   ) {
     StudioCard(
-      title = "Left-Edge App Folders & Widget Cards",
-      subtitle = "Swipe inward from the left edge on Home to open your customizable folders, or pin any folder directly onto Home.",
+      title = "Widget Grouper & Folder Clusters",
+      subtitle = "Group apps and preview every cluster card live before showing it in the Widget Closet or pinning an independent widget to the Main Screen.",
     ) {
       Button(onClick = { showCreateDialog = true }, modifier = Modifier.fillMaxWidth()) {
         Icon(Icons.Rounded.Add, contentDescription = null)
@@ -203,22 +246,60 @@ fun AppFoldersSettingsScreen(
       }
     }
 
+    if (state.folders.isEmpty()) {
+      StudioCard(
+        title = "No Folders Created Yet",
+        subtitle = "Create a folder above to group your favorite apps and preview your cluster card live.",
+      ) {}
+    }
+
     state.folders.forEach { folder ->
       StudioCard(
         title = folder.name,
         subtitle = "${folder.packages.size} apps • ${folder.columns} columns • ${folder.cardHeightDp.roundToInt()}dp height",
       ) {
+        // Live WYSIWYG Folder Grouper Preview matching LeftFoldersDrawer & Home Folder Widget rendering
+        FolderGrouperLivePreview(
+          folder = folder,
+          appsByPkg = appsByPkg,
+          viewModel = viewModel,
+        )
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
           FilledTonalButton(onClick = { editingAppsForFolder = folder }, modifier = Modifier.weight(1f)) {
-            Text("Edit Apps")
+            Text("Edit Apps", fontSize = 12.sp)
           }
           OutlinedButton(onClick = { viewModel.pinFolderAsHomeWidget(folder) }, modifier = Modifier.weight(1f)) {
-            Text("Pin Widget")
+            Text("Pin to Home", fontSize = 12.sp)
+          }
+          OutlinedButton(
+            onClick = {
+              viewModel.updateFolder(
+                folder.copy(
+                  columns = 4,
+                  iconSizeDp = 36f,
+                  cardWidthFraction = 1f,
+                  cardHeightDp = 178f,
+                  cornerRadiusDp = 24f,
+                  bgAlpha = 0.78f,
+                  showLabels = true,
+                )
+              )
+            },
+          ) {
+            Text("Reset", fontSize = 12.sp)
           }
           IconButton(onClick = { viewModel.deleteFolder(folder.id) }) {
             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete folder")
           }
         }
+
+        LabeledSwitchRow(
+          label = "Show in Left Widget Closet",
+          description = "Display this folder cluster inside the left-side Widget Closet panel",
+          checked = folder.showInCloset,
+          onCheckedChange = { v -> viewModel.updateFolder(folder.copy(showInCloset = v)) },
+        )
 
         ChipSelectorRow(
           label = "Grid Columns",
@@ -334,3 +415,144 @@ fun AppFoldersSettingsScreen(
     )
   }
 }
+
+@Composable
+private fun FolderGrouperLivePreview(
+  folder: AppFolder,
+  appsByPkg: Map<String, InstalledApp>,
+  viewModel: LauncherViewModel,
+) {
+  val bg = folder.bgColorArgb.toComposeColor().copy(alpha = folder.bgAlpha.coerceIn(0.15f, 0.96f))
+  val accent = folder.accentColorArgb.toComposeColor()
+  val shape = RoundedCornerShape(folder.cornerRadiusDp.coerceIn(0f, 36f).dp)
+  val folderApps =
+    remember(folder.packages, appsByPkg) {
+      folder.packages.mapNotNull { appsByPkg[it] }.take(folder.columns.coerceIn(2, 4) * 2)
+    }
+
+  Box(
+    modifier =
+      Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(18.dp))
+        .background(
+          Brush.linearGradient(
+            listOf(Color(0xFF0A101D), Color(0xFF141C2B)),
+          )
+        )
+        .padding(12.dp)
+        .testTag("folder_grouper_preview_${folder.id}"),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth(folder.cardWidthFraction.coerceIn(0.45f, 1f))
+          .heightIn(min = 104.dp, max = folder.cardHeightDp.coerceIn(110f, 240f).dp)
+          .clip(shape)
+          .background(bg)
+          .border(1.dp, accent.copy(alpha = 0.48f), shape)
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = folder.name,
+          color = Color.White,
+          fontWeight = FontWeight.Bold,
+          fontSize = 13.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text =
+            buildString {
+              append(if (folder.showInCloset) "Closet" else "Hidden in Closet")
+              append(" • ${folder.packages.size} apps")
+            },
+          color = accent,
+          fontSize = 10.sp,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+
+      if (folderApps.isEmpty()) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        ) {
+          repeat(folder.columns.coerceIn(2, 4)) { idx ->
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              modifier = Modifier.weight(1f),
+            ) {
+              Box(
+                modifier =
+                  Modifier.size((folder.iconSizeDp * 0.8f).coerceIn(22f, 44f).dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent.copy(alpha = 0.25f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+              }
+              if (folder.showLabels) {
+                Spacer(Modifier.height(3.dp))
+                Text("App ${idx + 1}", color = Color.White.copy(alpha = 0.72f), fontSize = 10.sp, maxLines = 1)
+              }
+            }
+          }
+        }
+      } else {
+        val rows = folderApps.chunked(folder.columns.coerceIn(2, 4))
+        rows.forEach { rowApps ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            rowApps.forEach { appItem ->
+              val iconBmp = remember(appItem.key) { viewModel.getCachedAppIcon(appItem) }
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.weight(1f),
+              ) {
+                val iconSz = (folder.iconSizeDp * 0.8f).coerceIn(22f, 44f).dp
+                if (iconBmp != null) {
+                  Image(
+                    bitmap = iconBmp,
+                    contentDescription = appItem.displayName,
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier.size(iconSz).clip(RoundedCornerShape(10.dp)),
+                  )
+                } else {
+                  Box(
+                    modifier = Modifier.size(iconSz).clip(CircleShape).background(accent.copy(alpha = 0.28f)),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text(appItem.indexLetter, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                  }
+                }
+                if (folder.showLabels) {
+                  Spacer(Modifier.height(3.dp))
+                  Text(
+                    text = appItem.displayName,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                  )
+                }
+              }
+            }
+            repeat((folder.columns.coerceIn(2, 4) - rowApps.size).coerceAtLeast(0)) {
+              Spacer(Modifier.weight(1f))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+

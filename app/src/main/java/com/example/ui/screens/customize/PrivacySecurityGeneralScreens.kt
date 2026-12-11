@@ -104,6 +104,41 @@ fun SecretGestureSettingsScreen(
     }
 
     StudioCard(title = "Wallpaper Activation Area", subtitle = "Choose exact wallpaper zone where your gesture is recognized") {
+      // Live Phone Frame Preview showing active secret gesture rectangle
+      Box(
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(148.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF0B1220))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+            .testTag("secret_gesture_zone_preview"),
+      ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+          val left = size.width * cfg.areaX.coerceIn(0f, 0.9f)
+          val top = size.height * cfg.areaY.coerceIn(0f, 0.9f)
+          val w = (size.width * cfg.areaWidth.coerceIn(0.1f, 1f)).coerceAtMost(size.width - left)
+          val h = (size.height * cfg.areaHeight.coerceIn(0.1f, 1f)).coerceAtMost(size.height - top)
+          drawRect(
+            color = Color(0x3338BDF8),
+            topLeft = Offset(left, top),
+            size = androidx.compose.ui.geometry.Size(w, h),
+          )
+          drawRect(
+            color = Color(0xFF38BDF8),
+            topLeft = Offset(left, top),
+            size = androidx.compose.ui.geometry.Size(w, h),
+            style = Stroke(width = 3f),
+          )
+        }
+        Text(
+          text = if (cfg.enabled) "Active Zone (${(cfg.areaWidth * 100).roundToInt()}% × ${(cfg.areaHeight * 100).roundToInt()}%)" else "Gesture Disabled",
+          color = Color.White.copy(alpha = 0.78f),
+          style = MaterialTheme.typography.labelSmall,
+          modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+        )
+      }
+
       LabeledSliderRow(
         label = "Area Left",
         value = cfg.areaX * 100f,
@@ -293,6 +328,37 @@ fun AppLockSettingsScreen(
     }
 
   StudioScaffold(title = "App Lock", onBack = onBack) {
+    // Live App Lock Row & Biometric Prompt Preview
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      modifier = Modifier.fillMaxWidth().testTag("app_lock_preview"),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Icon(
+          Icons.Rounded.Lock,
+          contentDescription = null,
+          tint = if (cfg.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = if (cfg.enabled) "Protected App Row Preview" else "App Lock Disabled",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text = "Grace period: ${if (cfg.graceTimeoutSeconds == 0) "Always ask" else "${cfg.graceTimeoutSeconds}s"} • Fallback: ${if (cfg.allowDeviceCredentialFallback) "PIN/Device Lock" else "Biometric only"}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    }
+
     StudioCard(
       title = "Launcher App Lock",
       subtitle = "Requires biometric or device-credential authentication before LAWNCHER opens protected apps. Note: Android does not let a standard launcher intercept launches from System Settings or Recents.",
@@ -352,6 +418,33 @@ fun ZenModeSettingsScreen(
   val isEnforced = viewModel.zenManager.isZenCurrentlyEnforced(cfg)
 
   StudioScaffold(title = "Zen Mode", onBack = onBack) {
+    // Live Zen Pill & Dimmed App Preview
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      modifier = Modifier.fillMaxWidth().testTag("zen_mode_preview"),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = if (isEnforced) "Home Zen Pill Active Preview" else "Zen Focus Preview",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text = "Duration: ${cfg.defaultDurationMinutes}m • Restricted apps show calm block notice",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        AssistChip(onClick = {}, label = { Text("Zen • ${cfg.defaultDurationMinutes}m") })
+      }
+    }
+
     StudioCard(
       title = "Focus Session",
       subtitle = "Within LAWNCHER, selected apps are cleanly paused during your Zen focus timers or daily quiet hours—all managed locally without extra permissions.",
@@ -439,37 +532,74 @@ fun HiddenAppsScreen(
 ) {
   val scope = rememberCoroutineScope()
 
-  StudioScaffold(title = "Hidden Apps", onBack = onBack) {
+  StudioScaffold(title = "Hidden Apps (${state.hiddenApps.size})", onBack = onBack, scrollable = false) {
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = MaterialTheme.colorScheme.surfaceContainer,
+      modifier = Modifier.fillMaxWidth().testTag("hidden_apps_summary_preview"),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("App Drawer Visibility Preview", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+          Text(
+            text = "${state.visibleApps.size} visible in A–Z list • ${state.hiddenApps.size} hidden",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+      }
+    }
+
     if (state.hiddenApps.isEmpty()) {
       StudioCard(
         title = "No Hidden Applications",
         subtitle = "Long-press any app in the application list to hide it from the main list.",
       ) {}
     } else {
-      StudioCard(title = "${state.hiddenApps.size} Hidden App(s)") {
-        state.hiddenApps.forEach { appItem ->
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+      LazyColumn(
+        modifier = Modifier.fillMaxSize().testTag("hidden_apps_lazy_list"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+      ) {
+        items(state.hiddenApps, key = { it.key }) { appItem ->
+          val iconBmp = remember(appItem.key, state.iconCacheVersion) { viewModel.getCachedAppIcon(appItem) }
+          Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
           ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(appItem.displayName, fontWeight = FontWeight.Medium)
-              Text(
-                appItem.packageName,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            TextButton(
-              onClick = {
-                scope.launch { viewModel.appsRepo.setHidden(appItem, false) }
-              }
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Text("Unhide")
+              if (iconBmp != null) {
+                Image(bitmap = iconBmp, contentDescription = null, modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)))
+              } else {
+                Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(28.dp))
+              }
+              Column(modifier = Modifier.weight(1f)) {
+                Text(appItem.displayName, fontWeight = FontWeight.Medium)
+                Text(
+                  appItem.packageName,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              TextButton(
+                onClick = {
+                  scope.launch { viewModel.appsRepo.setHidden(appItem, false) }
+                }
+              ) {
+                Text("Unhide")
+              }
             }
           }
-          HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
       }
     }
@@ -633,6 +763,11 @@ fun GeneralSettingsScreen(
       Text(
         "LAWNCHER stores your preferences, custom icons, themes, and gesture templates locally on your device. Internet access is only used when you fetch theme JSONs, download icon images, open links, or check GitHub releases.",
         style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Text(
+        "Android OS Scope: Static wallpapers and gradients can sync directly to System Home & Lock Screen from Wallpaper Studio, while the Android System Recent Apps switcher background is controlled strictly by the OS / SystemUI.",
+        style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       OutlinedButton(

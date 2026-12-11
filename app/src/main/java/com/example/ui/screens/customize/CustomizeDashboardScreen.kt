@@ -78,7 +78,7 @@ fun CustomizeDashboardScreen(
   var selectedCategory by remember { mutableStateOf(StudioCategory.ALL) }
 
   val itemsList =
-    remember(s, state.themes.size, state.folders.size, state.placedWidgets.size, state.allApps.size, state.hiddenApps.size, state.hasNotificationAccess) {
+    remember(s, state.themes.size, state.folders.size, state.homeWidgets.size, state.closetWidgets.size, state.allApps.size, state.hiddenApps.size, state.hasNotificationAccess) {
       listOf(
         DashboardItemSpec(
           sectionId = CustomizeSectionId.UI_SURFACES,
@@ -155,9 +155,9 @@ fun CustomizeDashboardScreen(
         DashboardItemSpec(
           sectionId = CustomizeSectionId.WIDGETS,
           category = StudioCategory.WIDGETS_FOLDERS,
-          title = "Widgets & Horizontal Deck",
-          subtitle = "Clean horizontal left deck & swipeable wallpaper widget slots",
-          badge = "${state.placedWidgets.size} active",
+          title = "Widgets & Widget Closet",
+          subtitle = "Independent Main Screen widgets & left Widget Closet stack",
+          badge = "${state.homeWidgets.size} home • ${state.closetWidgets.size} closet",
           icon = Icons.Rounded.Widgets,
         ),
         DashboardItemSpec(
@@ -371,8 +371,8 @@ fun CustomizeDashboardScreen(
                       .clip(RoundedCornerShape(20.dp))
                       .clickable {
                         scope.launch {
-                          viewModel.settingsRepo.applyTheme(theme)
-                          viewModel.showStatus("Applied ${theme.name}")
+                          viewModel.settingsRepo.applyThemePaletteAndSurface(theme)
+                          viewModel.showStatus("Applied ${theme.name} (layout & clock preserved)")
                         }
                       },
                 ) {

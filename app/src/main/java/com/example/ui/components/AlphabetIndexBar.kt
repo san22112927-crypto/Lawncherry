@@ -152,10 +152,9 @@ fun AlphabetIndexBar(
         )
         .padding(vertical = 6.dp, horizontal = 4.dp)
         .pointerInput(letters) {
+          val touchSlop = viewConfiguration.touchSlop
           awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            down.consume()
-            isDraggingState.value = true
             fun selectAtY(y: Float) {
               val fraction = (y / barHeightPx.toFloat()).coerceIn(0f, 0.9999f)
               hoveredFractionState.floatValue = fraction
@@ -168,17 +167,42 @@ fun AlphabetIndexBar(
               }
               onScrubStateChanged(letter, fraction)
             }
-            selectAtY(down.position.y)
+
+            var decidedVerticalScrub = false
+            var yieldedHorizontalSwipe = false
             while (true) {
               val event = awaitPointerEvent()
-              val change = event.changes.firstOrNull() ?: break
+              val change = event.changes.firstOrNull { it.id == down.id } ?: break
               if (!change.pressed) {
-                change.consume()
+                if (!decidedVerticalScrub && !yieldedHorizontalSwipe) {
+                  // Clean single tap on a letter
+                  change.consume()
+                  isDraggingState.value = true
+                  selectAtY(down.position.y)
+                }
                 break
               }
-              change.consume()
-              selectAtY(change.position.y)
+
+              val totalDx = kotlin.math.abs(change.position.x - down.position.x)
+              val totalDy = kotlin.math.abs(change.position.y - down.position.y)
+
+              if (!decidedVerticalScrub) {
+                if (totalDx > touchSlop && totalDx > totalDy * 1.1f) {
+                  // Horizontal swipe across edge -> yield immediately so HomeScreen/AppDrawer handles it
+                  yieldedHorizontalSwipe = true
+                  break
+                } else if (totalDy > touchSlop) {
+                  decidedVerticalScrub = true
+                  isDraggingState.value = true
+                  change.consume()
+                  selectAtY(change.position.y)
+                }
+              } else {
+                change.consume()
+                selectAtY(change.position.y)
+              }
             }
+
             isDraggingState.value = false
             hoveredIndexState.intValue = -1
             hoveredFractionState.floatValue = -1f

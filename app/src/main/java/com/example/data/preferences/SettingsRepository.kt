@@ -189,6 +189,10 @@ class SettingsRepository(
     val GEN_HIGH_CONTRAST = booleanPreferencesKey("gen_high_contrast")
     val GEN_WELCOME_SOUND = stringPreferencesKey("gen_welcome_sound")
     val BUILTIN_NOTE_TEXT = stringPreferencesKey("builtin_note_text")
+
+    // Fast hidden-apps storage
+    val HIDDEN_APP_KEYS = stringSetPreferencesKey("hidden_app_keys")
+    val HIDDEN_MIGRATED = booleanPreferencesKey("hidden_apps_migrated_v1")
   }
 
   val settingsFlow: Flow<LauncherSettings> =
@@ -198,6 +202,42 @@ class SettingsRepository(
     context.rapidsDataStore.data.map { prefs ->
       prefs[Keys.BUILTIN_NOTE_TEXT] ?: "Tap to edit your home note..."
     }
+
+  val hiddenAppKeysFlow: Flow<Set<String>> =
+    context.rapidsDataStore.data.map { prefs ->
+      prefs[Keys.HIDDEN_APP_KEYS] ?: emptySet()
+    }
+
+  val isHiddenMigratedFlow: Flow<Boolean> =
+    context.rapidsDataStore.data.map { prefs ->
+      prefs[Keys.HIDDEN_MIGRATED] ?: false
+    }
+
+  suspend fun setAppHidden(appKey: String, hidden: Boolean) {
+    context.rapidsDataStore.edit { prefs ->
+      val current = prefs[Keys.HIDDEN_APP_KEYS]?.toMutableSet() ?: mutableSetOf()
+      if (hidden) current.add(appKey) else current.remove(appKey)
+      prefs[Keys.HIDDEN_APP_KEYS] = current
+    }
+  }
+
+  suspend fun migrateHiddenAppKeys(keys: Set<String>) {
+    context.rapidsDataStore.edit { prefs ->
+      val existing = prefs[Keys.HIDDEN_APP_KEYS] ?: emptySet()
+      prefs[Keys.HIDDEN_APP_KEYS] = existing + keys
+      prefs[Keys.HIDDEN_MIGRATED] = true
+    }
+  }
+
+  suspend fun removeHiddenKeysForPackage(packageName: String) {
+    context.rapidsDataStore.edit { prefs ->
+      val current = prefs[Keys.HIDDEN_APP_KEYS] ?: return@edit
+      val filtered = current.filterNot { it.startsWith("$packageName/") }.toSet()
+      if (filtered.size != current.size) {
+        prefs[Keys.HIDDEN_APP_KEYS] = filtered
+      }
+    }
+  }
 
   val themesFlow: Flow<List<ModularTheme>> =
     themePresetDao.observeAll().map { stored ->
@@ -344,6 +384,36 @@ class SettingsRepository(
 
   suspend fun updateBuiltInNote(text: String) {
     context.rapidsDataStore.edit { prefs -> prefs[Keys.BUILTIN_NOTE_TEXT] = text }
+  }
+
+  /**
+   * Applies theme palette and optional surface shell WITHOUT wiping user-customized clock style/position/font,
+   * drawer layout/order/icons, wallpaper selection, or placed widgets.
+   */
+  suspend fun applyThemePaletteAndSurface(theme: ModularTheme, applySurfaceShell: Boolean = true) {
+    context.rapidsDataStore.edit { prefs ->
+      val prevSurface = enumOrDefault(prefs[Keys.UI_SURFACE], LauncherUiSurface.WALLPAPER_MINIMAL)
+      prefs[Keys.ACTIVE_THEME_ID] = theme.id
+      if (applySurfaceShell) {
+        prefs[Keys.UI_SURFACE] = theme.uiSurface.name
+      }
+
+      // Apply accent palette non-destructively
+      prefs[Keys.CLOCK_ACCENT_COLOR] = theme.accentColorArgb
+      prefs[Keys.ALPHA_ACTIVE_COLOR] = theme.accentColorArgb
+      prefs[Keys.FB_COLOR] = theme.floatingButton.colorArgb
+      prefs[Keys.FB_ICON_COLOR] = theme.floatingButton.iconColorArgb
+      prefs[Keys.MUSIC_ACCENT] = theme.musicPlayer.accentColorArgb
+
+      // Keep foreground readability intact if switching between light and dark surface families
+      if (applySurfaceShell && prevSurface.isLightSurface != theme.uiSurface.isLightSurface) {
+        prefs[Keys.CLOCK_COLOR] = theme.clock.colorArgb
+        prefs[Keys.LIST_TEXT_COLOR] = theme.appList.textColorArgb
+        prefs[Keys.ALPHA_COLOR] = theme.alphabetNav.colorArgb
+        prefs[Keys.LIST_BG_COLOR] = theme.appList.backgroundColorArgb
+        prefs[Keys.LIST_BG_ALPHA] = theme.appList.backgroundAlpha
+      }
+    }
   }
 
   suspend fun applyTheme(theme: ModularTheme, modules: Set<ThemeModuleType> = ThemeModuleType.entries.toSet()) {

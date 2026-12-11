@@ -145,7 +145,7 @@ class ExampleRobolectricTest {
     composeRule.onAllNodesWithTag("app_search_input").assertCountEquals(0)
     composeRule.onAllNodes(hasText("Applications")).assertCountEquals(0)
 
-    // Open Settings & Customize under the 'S' section block
+    // Open Settings & Customize under the 'S' section block -> launches standalone CustomizeActivity
     composeRule.onNodeWithTag("app_drawer_list")
       .performScrollToNode(hasTestTag("open_customize_button"))
     composeRule.onNodeWithText("Safety & Wellbeing").assertIsDisplayed()
@@ -154,90 +154,34 @@ class ExampleRobolectricTest {
     composeRule.mainClock.advanceTimeBy(300L)
     composeRule.waitForIdle()
 
-    // Customize dashboard renders interactive live stage & official website button
-    composeRule.onNodeWithTag("customize_dashboard_grid").assertIsDisplayed()
-    composeRule.onNodeWithTag("customize_live_preview_stage").assertIsDisplayed()
-
-    // Open Clock Studio & Typography Studio
-    composeRule.onNodeWithTag("customize_dashboard_grid")
-      .performScrollToNode(hasTestTag("dashboard_card_CLOCK_STUDIO"))
-    composeRule.onNodeWithTag("dashboard_card_CLOCK_STUDIO").assertIsDisplayed().performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("clock_studio_preview").assertIsDisplayed()
-    composeRule.onNodeWithTag("studio_back_button").performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-
-    composeRule.onNodeWithTag("customize_dashboard_grid")
-      .performScrollToNode(hasTestTag("dashboard_card_TYPOGRAPHY_STUDIO"))
-    composeRule.onNodeWithTag("dashboard_card_TYPOGRAPHY_STUDIO").assertIsDisplayed().performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("typography_specimen_card").assertIsDisplayed()
-    composeRule.onNodeWithTag("studio_back_button").performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-
-    // Open Theme Studio & verify easy .json upload trigger
-    composeRule.onNodeWithTag("customize_dashboard_grid")
-      .performScrollToNode(hasTestTag("dashboard_card_THEME_STUDIO"))
-    composeRule.onNodeWithTag("dashboard_card_THEME_STUDIO").assertIsDisplayed().performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("themes_lazy_list").assertIsDisplayed()
-    composeRule.onNodeWithTag("upload_theme_file_btn").assertIsDisplayed()
-    composeRule.onNodeWithTag("studio_back_button").performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-
-    // Verify Official Website button on Customize Dashboard footer
-    composeRule.onNodeWithTag("customize_dashboard_grid")
-      .performScrollToNode(hasTestTag("open_official_website_btn"))
-    composeRule.onNodeWithTag("open_official_website_btn").assertIsDisplayed()
-
-    // Verify General Settings screen shows Official Website + GitHub Update check
-    composeRule.onNodeWithTag("customize_dashboard_grid")
-      .performScrollToNode(hasTestTag("dashboard_card_GENERAL"))
-    composeRule.onNodeWithTag("dashboard_card_GENERAL").assertIsDisplayed().performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("general_official_website_btn").assertIsDisplayed()
-    composeRule.onNodeWithTag("check_updates_btn").assertIsDisplayed()
-    composeRule.onNodeWithTag("studio_back_button").performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-
-    // Verify Usage Breaker screen can be reached from Customize
-    composeRule.onNodeWithTag("customize_dashboard_grid")
-      .performScrollToNode(hasTestTag("dashboard_card_USAGE_BREAKER"))
-    composeRule.onNodeWithTag("dashboard_card_USAGE_BREAKER").assertIsDisplayed().performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-    composeRule.onNodeWithText("Usage Breaker").assertIsDisplayed()
-    composeRule.onNodeWithTag("studio_back_button").performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-
-    // Open Ready-Made UI Surfaces Grid (15 UIs)
-    composeRule.onNodeWithTag("customize_dashboard_grid")
-      .performScrollToNode(hasTestTag("dashboard_card_UI_SURFACES"))
-    composeRule.onNodeWithTag("dashboard_card_UI_SURFACES").assertIsDisplayed().performClick()
-    composeRule.mainClock.advanceTimeBy(300L)
-    composeRule.waitForIdle()
-    composeRule.onNodeWithTag("ui_surfaces_grid").assertIsDisplayed()
+    val launchedCustomizeIntent =
+      org.robolectric.Shadows.shadowOf(composeRule.activity).nextStartedActivity
+    assertNotNull("Expected clicking Settings & Customize to launch CustomizeActivity", launchedCustomizeIntent)
+    assertEquals(CustomizeActivity::class.java.name, launchedCustomizeIntent?.component?.className)
   }
 
   @Test
-  fun manifest_declaresZeroProtectedSpecialPermissions() {
+  fun manifest_declaresZeroProtectedSpecialPermissionsAndConfiguresCustomizeActivityForRecents() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val pkgInfo = context.packageManager.getPackageInfo(
       context.packageName,
-      android.content.pm.PackageManager.GET_PERMISSIONS,
+      android.content.pm.PackageManager.GET_PERMISSIONS or android.content.pm.PackageManager.GET_ACTIVITIES,
     )
     val perms = pkgInfo.requestedPermissions?.toSet().orEmpty()
     assertTrue("Unexpected BIND_APPWIDGET permission", "android.permission.BIND_APPWIDGET" !in perms)
-    assertTrue("Unexpected REQUEST_DELETE_PACKAGES permission", "android.permission.REQUEST_DELETE_PACKAGES" !in perms)
+    assertTrue("Expected REQUEST_DELETE_PACKAGES normal permission for uninstall flow", "android.permission.REQUEST_DELETE_PACKAGES" in perms)
     assertTrue("Unexpected PACKAGE_USAGE_STATS permission", "android.permission.PACKAGE_USAGE_STATS" !in perms)
+
+    val customizeActivityInfo =
+      pkgInfo.activities?.firstOrNull { it.name == CustomizeActivity::class.java.name }
+    assertNotNull("CustomizeActivity must be registered in AndroidManifest", customizeActivityInfo)
+    assertTrue(
+      "CustomizeActivity should use a dedicated taskAffinity so it can appear independently in Recent Apps",
+      customizeActivityInfo?.taskAffinity?.endsWith(".customize") == true,
+    )
+    assertTrue(
+      "CustomizeActivity must not be excluded from Recents",
+      (customizeActivityInfo?.flags?.and(android.content.pm.ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS) ?: 0) == 0,
+    )
   }
 }

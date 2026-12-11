@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -33,6 +34,9 @@ import androidx.compose.ui.unit.sp
 import com.example.data.preferences.ThemeJsonCodec
 import com.example.model.LauncherUiSurface
 import com.example.model.ModularTheme
+import com.example.ui.components.HomeClockView
+import com.example.ui.components.HomeSurfaceStage
+import com.example.ui.components.WallpaperCanvas
 import com.example.viewmodel.LauncherUiState
 import com.example.viewmodel.LauncherViewModel
 import kotlinx.coroutines.launch
@@ -47,6 +51,9 @@ fun UiSurfacesStudioScreen(
   val clipboard = LocalClipboardManager.current
   val scope = rememberCoroutineScope()
   val currentSurface = state.settings.uiSurface
+  var previewSurface by remember(currentSurface) { mutableStateOf(currentSurface) }
+  var previewW by remember { mutableIntStateOf(300) }
+  var previewH by remember { mutableIntStateOf(250) }
 
   val categories = remember {
     listOf("All") + LauncherUiSurface.entries.map { it.category }.distinct()
@@ -84,10 +91,10 @@ fun UiSurfacesStudioScreen(
         onClick = {
           val snapshot =
             ModularTheme(
-              id = "surface_${currentSurface.name.lowercase()}",
-              name = currentSurface.displayName,
-              description = currentSurface.tagline,
-              uiSurface = currentSurface,
+              id = "surface_${previewSurface.name.lowercase()}",
+              name = previewSurface.displayName,
+              description = previewSurface.tagline,
+              uiSurface = previewSurface,
               clock = state.settings.clock,
               appList = state.settings.appList,
               widgetDashboard = state.settings.widgetDashboard,
@@ -97,7 +104,7 @@ fun UiSurfacesStudioScreen(
               musicPlayer = state.settings.musicPlayer,
             )
           clipboard.setText(AnnotatedString(ThemeJsonCodec.encode(snapshot)))
-          viewModel.showStatus("Copied ${currentSurface.displayName} JSON to clipboard")
+          viewModel.showStatus("Copied ${previewSurface.displayName} JSON to clipboard")
         },
       ) {
         Icon(Icons.Rounded.Share, contentDescription = "Share active UI JSON")
@@ -109,6 +116,94 @@ fun UiSurfacesStudioScreen(
       verticalArrangement = Arrangement.spacedBy(12.dp),
       contentPadding = PaddingValues(bottom = 28.dp),
     ) {
+      item(key = "live_surface_preview") {
+        Surface(
+          shape = RoundedCornerShape(24.dp),
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          modifier = Modifier.fillMaxWidth().testTag("ui_surface_live_preview"),
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .height(250.dp)
+                  .clip(RoundedCornerShape(18.dp))
+                  .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                  .onSizeChanged {
+                    previewW = it.width
+                    previewH = it.height
+                  },
+            ) {
+              WallpaperCanvas(
+                wallpaper = state.settings.wallpaper,
+                clock = state.settings.clock,
+                clockTemporarilyHidden = false,
+                pauseAnimations = true,
+              ) {
+                HomeClockView(
+                  settings = state.settings.clock.copy(sizeSp = (state.settings.clock.sizeSp * 0.45f).coerceIn(14f, 32f)),
+                  containerWidthPx = previewW,
+                  containerHeightPx = previewH,
+                )
+              }
+              HomeSurfaceStage(
+                surface = previewSurface,
+                settings = state.settings.copy(uiSurface = previewSurface),
+                apps = state.visibleApps.take(8),
+                playback = state.playbackState,
+                onGetCachedIcon = { appItem -> viewModel.getCachedAppIcon(appItem) },
+                onLaunchApp = {},
+                onOpenAppList = {},
+                onOpenLeftWidgets = {},
+                onOpenCustomize = {},
+                onOpenUiSwitcher = {},
+              )
+              Surface(
+                shape = CircleShape,
+                color = Color(0xCC06080D),
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+              ) {
+                Text(
+                  text =
+                    if (previewSurface == currentSurface) "Active • ${previewSurface.displayName}"
+                    else "Previewing • ${previewSurface.displayName}",
+                  color = Color.White,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+              }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+              Button(
+                enabled = previewSurface != currentSurface,
+                onClick = { viewModel.setUiSurface(previewSurface) },
+                modifier = Modifier.weight(1f).testTag("ui_surface_apply_btn"),
+              ) {
+                Text("Apply")
+              }
+              OutlinedButton(
+                enabled = previewSurface != currentSurface,
+                onClick = { previewSurface = currentSurface },
+                modifier = Modifier.weight(1f).testTag("ui_surface_cancel_btn"),
+              ) {
+                Text("Cancel")
+              }
+              OutlinedButton(
+                onClick = {
+                  previewSurface = LauncherUiSurface.WALLPAPER_MINIMAL
+                  viewModel.setUiSurface(LauncherUiSurface.WALLPAPER_MINIMAL)
+                },
+                modifier = Modifier.weight(1f).testTag("ui_surface_reset_btn"),
+              ) {
+                Text("Reset")
+              }
+            }
+          }
+        }
+      }
+
       item(key = "surface_intro") {
         Surface(
           shape = RoundedCornerShape(22.dp),
@@ -122,7 +217,7 @@ fun UiSurfacesStudioScreen(
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Tap any of the 15 console, desktop, minimalist, paper, or cyber UI surfaces to transform your Home layout immediately—or upload/download custom UI JSON.",
+              text = "Tap any surface below to preview how your wallpaper, clock, and launcher controls look before applying—keeping your existing clock, fonts, and widgets intact.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -172,8 +267,8 @@ fun UiSurfacesStudioScreen(
           pair.forEach { preset ->
             UiSurfaceGridCard(
               preset = preset,
-              isSelected = currentSurface == preset,
-              onSelect = { viewModel.setUiSurface(preset) },
+              isSelected = previewSurface == preset,
+              onSelect = { previewSurface = preset },
               modifier = Modifier.weight(1f),
             )
           }

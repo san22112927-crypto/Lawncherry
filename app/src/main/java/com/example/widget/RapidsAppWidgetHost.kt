@@ -13,6 +13,7 @@ import com.example.data.local.PlacedWidgetDao
 import com.example.data.local.PlacedWidgetEntity
 import com.example.model.PlacedWidget
 import com.example.model.WidgetOrientation
+import com.example.model.WidgetPlacementArea
 import com.example.model.WidgetShape
 import com.example.model.WidgetType
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +35,9 @@ class RapidsAppWidgetHost(
   val placedWidgetsFlow: Flow<List<PlacedWidget>> =
     placedWidgetDao.observeAll().map { list ->
       list.map { entity ->
+        val area =
+          enumValues<WidgetPlacementArea>().firstOrNull { it.name == entity.placementArea }
+            ?: if (entity.showOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET
         PlacedWidget(
           id = entity.id,
           appWidgetId = entity.appWidgetId,
@@ -54,13 +58,20 @@ class RapidsAppWidgetHost(
           linkedFolderId = entity.linkedFolderId,
           page = entity.page.coerceIn(0, 4),
           columnSpan = entity.columnSpan.coerceIn(1, 3),
-          showOnHome = entity.showOnHome,
+          showOnHome = area == WidgetPlacementArea.HOME_SCREEN,
           leftOrder = entity.leftOrder,
           widgetShape = enumValues<WidgetShape>().firstOrNull { it.name == entity.shapeStyle } ?: WidgetShape.ROUNDED,
           orientation = enumValues<WidgetOrientation>().firstOrNull { it.name == entity.orientation } ?: WidgetOrientation.HORIZONTAL,
+          placementArea = area,
         )
       }.sortedWith(compareBy<PlacedWidget> { it.leftOrder }.thenBy { it.id })
     }
+
+  val homeWidgetsFlow: Flow<List<PlacedWidget>> =
+    placedWidgetsFlow.map { list -> list.filter { it.placementArea == WidgetPlacementArea.HOME_SCREEN } }
+
+  val closetWidgetsFlow: Flow<List<PlacedWidget>> =
+    placedWidgetsFlow.map { list -> list.filter { it.placementArea == WidgetPlacementArea.WIDGET_CLOSET } }
 
   fun ensureListening() {
     if (!listening) {
@@ -155,14 +166,23 @@ class RapidsAppWidgetHost(
     stackGroupId: String? = null,
     page: Int = 0,
     showOnHome: Boolean = false,
+    placementArea: WidgetPlacementArea =
+      if (showOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET,
   ) {
     val label = info.loadLabel(context.packageManager).ifBlank { info.provider.shortClassName }
     val defaultHeight =
       if (info.minHeight > 0) (info.minHeight / context.resources.displayMetrics.density).coerceIn(110f, 280f)
       else 156f
-    val existing = placedWidgetDao.observeAll().firstOrNull().orEmpty()
-    val stackMember = stackGroupId?.let { gid -> existing.firstOrNull { it.stackGroupId == gid } }
-    val nextStackOrder = stackGroupId?.let { gid -> existing.count { it.stackGroupId == gid } } ?: 0
+    val allExisting = placedWidgetDao.observeAll().firstOrNull().orEmpty()
+    val areaExisting = allExisting.filter {
+      val itemArea =
+        enumValues<WidgetPlacementArea>().firstOrNull { a -> a.name == it.placementArea }
+          ?: if (it.showOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET
+      itemArea == placementArea
+    }
+    val stackMember = stackGroupId?.let { gid -> areaExisting.firstOrNull { it.stackGroupId == gid } }
+    val nextStackOrder = stackGroupId?.let { gid -> areaExisting.count { it.stackGroupId == gid } } ?: 0
+    val isHome = placementArea == WidgetPlacementArea.HOME_SCREEN
     placedWidgetDao.insert(
       PlacedWidgetEntity(
         appWidgetId = appWidgetId,
@@ -179,10 +199,11 @@ class RapidsAppWidgetHost(
         stackOrder = nextStackOrder,
         page = stackMember?.page ?: page.coerceIn(0, 4),
         columnSpan = stackMember?.columnSpan ?: 2,
-        showOnHome = stackMember?.showOnHome ?: showOnHome,
-        leftOrder = existing.size,
+        showOnHome = isHome,
+        leftOrder = areaExisting.size,
         shapeStyle = stackMember?.shapeStyle ?: WidgetShape.ROUNDED.name,
         orientation = stackMember?.orientation ?: WidgetOrientation.HORIZONTAL.name,
+        placementArea = placementArea.name,
       )
     )
   }
@@ -195,6 +216,8 @@ class RapidsAppWidgetHost(
     page: Int = 0,
     columnSpan: Int? = null,
     showOnHome: Boolean = false,
+    placementArea: WidgetPlacementArea =
+      if (showOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET,
   ) {
     val defaultH =
       when (type) {
@@ -220,9 +243,16 @@ class RapidsAppWidgetHost(
           WidgetType.ANDROID_APP_WIDGET -> 2
           else -> 1
         }
-    val existing = placedWidgetDao.observeAll().firstOrNull().orEmpty()
-    val stackMember = stackGroupId?.let { gid -> existing.firstOrNull { it.stackGroupId == gid } }
-    val nextOrder = stackGroupId?.let { gid -> existing.count { it.stackGroupId == gid } } ?: 0
+    val allExisting = placedWidgetDao.observeAll().firstOrNull().orEmpty()
+    val areaExisting = allExisting.filter {
+      val itemArea =
+        enumValues<WidgetPlacementArea>().firstOrNull { a -> a.name == it.placementArea }
+          ?: if (it.showOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET
+      itemArea == placementArea
+    }
+    val stackMember = stackGroupId?.let { gid -> areaExisting.firstOrNull { it.stackGroupId == gid } }
+    val nextOrder = stackGroupId?.let { gid -> areaExisting.count { it.stackGroupId == gid } } ?: 0
+    val isHome = placementArea == WidgetPlacementArea.HOME_SCREEN
 
     placedWidgetDao.insert(
       PlacedWidgetEntity(
@@ -239,12 +269,92 @@ class RapidsAppWidgetHost(
         linkedFolderId = linkedFolderId,
         page = stackMember?.page ?: page.coerceIn(0, 4),
         columnSpan = stackMember?.columnSpan ?: defaultSpan.coerceIn(1, 3),
-        showOnHome = stackMember?.showOnHome ?: showOnHome,
-        leftOrder = existing.size,
+        showOnHome = isHome,
+        leftOrder = areaExisting.size,
         shapeStyle = stackMember?.shapeStyle ?: WidgetShape.ROUNDED.name,
         orientation = stackMember?.orientation ?: WidgetOrientation.HORIZONTAL.name,
+        placementArea = placementArea.name,
       )
     )
+  }
+
+  suspend fun duplicateWidgetToArea(widget: PlacedWidget, targetArea: WidgetPlacementArea): Boolean {
+    if (widget.placementArea == targetArea) return false
+    val allExisting = placedWidgetDao.observeAll().firstOrNull().orEmpty()
+    val areaExisting = allExisting.filter {
+      val itemArea =
+        enumValues<WidgetPlacementArea>().firstOrNull { a -> a.name == it.placementArea }
+          ?: if (it.showOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET
+      itemArea == targetArea
+    }
+    val isHome = targetArea == WidgetPlacementArea.HOME_SCREEN
+    if (widget.widgetType == WidgetType.ANDROID_APP_WIDGET) {
+      // Android OS binds an appWidgetId to a single host instance; attempt automatic bind for a fresh independent ID.
+      val info = appWidgetManager?.installedProviders?.firstOrNull {
+        it.provider.packageName == widget.providerPackage && it.provider.className == widget.providerClass
+      } ?: return false
+      val newId = allocateWidgetId()
+      val bound = tryBindWidget(newId, info)
+      if (!bound) {
+        deleteAllocatedWidgetId(newId)
+        return false
+      }
+      placedWidgetDao.insert(
+        PlacedWidgetEntity(
+          appWidgetId = newId,
+          widgetType = WidgetType.ANDROID_APP_WIDGET.name,
+          providerPackage = widget.providerPackage,
+          providerClass = widget.providerClass,
+          label = widget.label,
+          xFraction = 0.06f,
+          yFraction = 0.36f,
+          widthFraction = widget.widthFraction.coerceIn(0.28f, 0.96f),
+          heightDp = widget.heightDp.coerceIn(68f, 420f),
+          alpha = widget.alpha,
+          cornerRadiusDp = widget.cornerRadiusDp,
+          showCardBackground = widget.showCardBackground,
+          stackGroupId = null,
+          stackOrder = 0,
+          linkedFolderId = 0L,
+          page = 0,
+          columnSpan = widget.columnSpan,
+          showOnHome = isHome,
+          leftOrder = areaExisting.size,
+          shapeStyle = widget.widgetShape.name,
+          orientation = widget.orientation.name,
+          placementArea = targetArea.name,
+        )
+      )
+      return true
+    }
+
+    placedWidgetDao.insert(
+      PlacedWidgetEntity(
+        appWidgetId = -1,
+        widgetType = widget.widgetType.name,
+        providerPackage = widget.providerPackage,
+        providerClass = widget.providerClass,
+        label = widget.label,
+        xFraction = widget.xFraction,
+        yFraction = widget.yFraction,
+        widthFraction = widget.widthFraction,
+        heightDp = widget.heightDp,
+        alpha = widget.alpha,
+        cornerRadiusDp = widget.cornerRadiusDp,
+        showCardBackground = widget.showCardBackground,
+        stackGroupId = null,
+        stackOrder = 0,
+        linkedFolderId = widget.linkedFolderId,
+        page = 0,
+        columnSpan = widget.columnSpan,
+        showOnHome = isHome,
+        leftOrder = areaExisting.size,
+        shapeStyle = widget.widgetShape.name,
+        orientation = widget.orientation.name,
+        placementArea = targetArea.name,
+      )
+    )
+    return true
   }
 
   suspend fun seedDefaultLeftPanelWidgetsIfNeeded() {
@@ -260,12 +370,18 @@ class RapidsAppWidgetHost(
   }
 
   suspend fun stackWidgetWithTarget(source: PlacedWidget, target: PlacedWidget) {
+    if (source.placementArea != target.placementArea) return
     val groupId = target.stackGroupId ?: "stack_${target.id}"
     val existing = placedWidgetDao.observeAll().firstOrNull().orEmpty()
     if (target.stackGroupId == null) {
       updateWidgetLayout(target.copy(stackGroupId = groupId, stackOrder = 0))
     }
-    val nextOrder = existing.count { it.stackGroupId == groupId }
+    val nextOrder = existing.count {
+      val itemArea =
+        enumValues<WidgetPlacementArea>().firstOrNull { a -> a.name == it.placementArea }
+          ?: if (it.showOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET
+      it.stackGroupId == groupId && itemArea == target.placementArea
+    }
     updateWidgetLayout(
       source.copy(
         xFraction = target.xFraction,
@@ -277,9 +393,10 @@ class RapidsAppWidgetHost(
         stackOrder = nextOrder,
         page = target.page,
         columnSpan = target.columnSpan,
-        showOnHome = target.showOnHome || source.showOnHome,
+        showOnHome = target.placementArea == WidgetPlacementArea.HOME_SCREEN,
         widgetShape = target.widgetShape,
         orientation = target.orientation,
+        placementArea = target.placementArea,
       )
     )
   }
@@ -295,6 +412,13 @@ class RapidsAppWidgetHost(
   }
 
   suspend fun updateWidgetLayout(widget: PlacedWidget) {
+    val resolvedArea =
+      if (widget.placementArea == WidgetPlacementArea.HOME_SCREEN || widget.showOnHome) {
+        if (widget.placementArea != WidgetPlacementArea.WIDGET_CLOSET) WidgetPlacementArea.HOME_SCREEN
+        else widget.placementArea
+      } else {
+        widget.placementArea
+      }
     placedWidgetDao.upsert(
       PlacedWidgetEntity(
         id = widget.id,
@@ -315,10 +439,11 @@ class RapidsAppWidgetHost(
         linkedFolderId = widget.linkedFolderId,
         page = widget.page.coerceIn(0, 4),
         columnSpan = widget.columnSpan.coerceIn(1, 3),
-        showOnHome = widget.showOnHome,
+        showOnHome = resolvedArea == WidgetPlacementArea.HOME_SCREEN,
         leftOrder = widget.leftOrder,
         shapeStyle = widget.widgetShape.name,
         orientation = widget.orientation.name,
+        placementArea = resolvedArea.name,
       )
     )
   }

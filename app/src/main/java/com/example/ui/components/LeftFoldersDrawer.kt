@@ -73,6 +73,7 @@ fun LeftFoldersDrawer(
   onSaveBoundAndroidWidget: (Int, AppWidgetProviderInfo, Boolean) -> Unit,
   onUpdateWidget: (PlacedWidget) -> Unit,
   onSwapWidgetOrder: (PlacedWidget, PlacedWidget) -> Unit,
+  onCopyWidgetToHome: (PlacedWidget) -> Unit = {},
   onRemoveWidget: (PlacedWidget) -> Unit,
   onUpdateBuiltInNote: (String) -> Unit,
   onPlayPauseMedia: () -> Unit,
@@ -144,9 +145,12 @@ fun LeftFoldersDrawer(
 
     val orderedWidgets =
       remember(placedWidgets) {
-        placedWidgets.sortedWith(compareBy<PlacedWidget> { it.leftOrder }.thenBy { it.id })
+        placedWidgets
+          .filter { it.placementArea == WidgetPlacementArea.WIDGET_CLOSET }
+          .sortedWith(compareBy<PlacedWidget> { it.leftOrder }.thenBy { it.id })
       }
-    val hasFeedItems = orderedWidgets.isNotEmpty() || folders.isNotEmpty()
+    val visibleClosetFolders = remember(folders) { folders.filter { it.showInCloset } }
+    val hasFeedItems = orderedWidgets.isNotEmpty() || visibleClosetFolders.isNotEmpty()
 
     // Strict Vertical-Only Feed: any horizontal swipe left anywhere closes straight back to Wallpaper
     Box(
@@ -338,8 +342,8 @@ fun LeftFoldersDrawer(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(dashboardSettings.gridSpacingDp.coerceIn(6f, 22f).dp),
           ) {
-            // 1. App Cluster Widgets (accessible app clusters right on the left screen)
-            items(folders, key = { f -> "f_${f.id}" }) { folder ->
+            // 1. App Cluster Widgets (accessible app clusters right in the left closet)
+            items(visibleClosetFolders, key = { f -> "f_${f.id}" }) { folder ->
               val resolvedApps =
                 remember(folder.packages, allApps) {
                   folder.packages.mapNotNull { pkg -> appsByPkg[pkg] }
@@ -555,13 +559,13 @@ fun LeftFoldersDrawer(
                         verticalAlignment = Alignment.CenterVertically,
                       ) {
                         IconButton(
-                          onClick = { onUpdateWidget(widget.copy(showOnHome = !widget.showOnHome)) },
-                          modifier = Modifier.size(30.dp),
+                          onClick = { onCopyWidgetToHome(widget) },
+                          modifier = Modifier.size(30.dp).testTag("copy_to_home_widget_${widget.id}"),
                         ) {
                           Icon(
-                            Icons.Rounded.PushPin,
-                            contentDescription = if (widget.showOnHome) "Pinned to wallpaper" else "Pin to wallpaper",
-                            tint = if (widget.showOnHome) accentColor else Color.White.copy(alpha = 0.48f),
+                            Icons.Rounded.AddToHomeScreen,
+                            contentDescription = "Copy independent widget to Main Screen",
+                            tint = Color.White.copy(alpha = 0.68f),
                             modifier = Modifier.size(15.dp),
                           )
                         }
@@ -743,17 +747,17 @@ fun LeftFoldersDrawer(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
               ) {
-                Text("Place on:", style = MaterialTheme.typography.labelMedium)
+                Text("Destination:", style = MaterialTheme.typography.labelMedium)
                 FilterChip(
                   selected = !addToWallpaper,
                   onClick = { addToWallpaper = false },
-                  label = { Text("Left Feed", fontSize = 11.sp) },
+                  label = { Text("Widget Closet", fontSize = 11.sp) },
                   shape = CircleShape,
                 )
                 FilterChip(
                   selected = addToWallpaper,
                   onClick = { addToWallpaper = true },
-                  label = { Text("Wallpaper (Swipable)", fontSize = 11.sp) },
+                  label = { Text("Main Screen Only", fontSize = 11.sp) },
                   shape = CircleShape,
                 )
               }

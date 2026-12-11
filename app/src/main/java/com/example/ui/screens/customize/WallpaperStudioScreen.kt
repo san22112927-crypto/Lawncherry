@@ -245,6 +245,51 @@ fun WallpaperStudioScreen(
     }
 
     StudioCard(
+      title = "Apply to Android System Home & Lock Screen",
+      subtitle =
+        "Syncs static wallpapers or a still gradient snapshot of live scenes to Android System Home and Lock Screen. Android OS controls Recent Apps background independently from third-party launchers.",
+    ) {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        FilledTonalButton(
+          enabled = wall.source != WallpaperSource.SYSTEM_LIVE,
+          onClick = { viewModel.applyWallpaperToSystemScreens(WallpaperManager.FLAG_SYSTEM) },
+          modifier = Modifier.weight(1f),
+        ) {
+          Text("System Home", fontSize = 12.sp)
+        }
+        FilledTonalButton(
+          enabled = wall.source != WallpaperSource.SYSTEM_LIVE,
+          onClick = { viewModel.applyWallpaperToSystemScreens(WallpaperManager.FLAG_LOCK) },
+          modifier = Modifier.weight(1f),
+        ) {
+          Text("Lock Screen", fontSize = 12.sp)
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Button(
+          enabled = wall.source != WallpaperSource.SYSTEM_LIVE,
+          onClick = {
+            viewModel.applyWallpaperToSystemScreens(WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
+          },
+          modifier = Modifier.weight(1f),
+        ) {
+          Text("Apply to Both", fontSize = 12.sp)
+        }
+        OutlinedButton(
+          onClick = {
+            scope.launch {
+              viewModel.settingsRepo.updateWallpaper { WallpaperSettings() }
+              viewModel.showStatus("Wallpaper reset to default scene")
+            }
+          },
+          modifier = Modifier.weight(1f),
+        ) {
+          Text("Reset Wallpaper", fontSize = 12.sp)
+        }
+      }
+    }
+
+    StudioCard(
       title = "Clock & Depth Typography",
       subtitle = "Tuck a minimal clock into the top-left corner, layer behind peaks, or select No Clock",
     ) {

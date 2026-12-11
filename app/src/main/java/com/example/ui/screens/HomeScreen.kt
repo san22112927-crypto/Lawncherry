@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -71,6 +72,24 @@ fun HomeScreen(
   var pendingPairWidgetId by remember { mutableIntStateOf(-1) }
   var pendingPairProvider by remember { mutableStateOf<AppWidgetProviderInfo?>(null) }
   var pendingPairGroupId by remember { mutableStateOf<String?>(null) }
+  var pendingUninstallApp by remember { mutableStateOf<InstalledApp?>(null) }
+
+  val uninstallLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      val target = pendingUninstallApp
+      pendingUninstallApp = null
+      if (target != null) {
+        viewModel.appsRepo.refreshApps()
+        val stillInstalled = viewModel.appsRepo.isPackageInstalled(target.packageName)
+        if (!stillInstalled) {
+          viewModel.showStatus("Uninstalled ${target.displayName}")
+        } else if (result.resultCode == Activity.RESULT_CANCELED) {
+          viewModel.showStatus("Uninstall canceled for ${target.displayName}")
+        } else {
+          viewModel.showStatus("Uninstall not completed for ${target.displayName}")
+        }
+      }
+    }
 
   val pairConfigLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -86,6 +105,7 @@ fun HomeScreen(
           info = info,
           stackGroupId = groupId,
           showOnHome = true,
+          placementArea = WidgetPlacementArea.HOME_SCREEN,
         )
       } else if (id >= 0) {
         viewModel.widgetHost.deleteAllocatedWidgetId(id)
@@ -110,6 +130,7 @@ fun HomeScreen(
             info = info,
             stackGroupId = groupId,
             showOnHome = true,
+            placementArea = WidgetPlacementArea.HOME_SCREEN,
           )
         }
       } else {
@@ -154,10 +175,25 @@ fun HomeScreen(
           containerWidthPx = it.width
           containerHeightPx = it.height
         }
-        .pointerInput(state.isAppListOpen, state.isFoldersDrawerOpen, containerWidthPx) {
-          if (!state.isAppListOpen && !state.isFoldersDrawerOpen && containerWidthPx > 0) {
+        .pointerInput(state.isAppListOpen, state.isFoldersDrawerOpen, state.homeWidgets, containerWidthPx, containerHeightPx) {
+          if (!state.isAppListOpen && !state.isFoldersDrawerOpen && containerWidthPx > 0 && containerHeightPx > 0) {
             awaitEachGesture {
               val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+              val marginPx = with(density) { 10.dp.toPx() }
+              val topMinPx = with(density) { 48.dp.toPx() }
+              val bottomPadPx = with(density) { 24.dp.toPx() }
+              val touchedInsideHomeWidget =
+                state.homeWidgets.any { w ->
+                  val wPx = (w.widthFraction.coerceIn(0.32f, 0.94f) * containerWidthPx)
+                  val hPx = with(density) { w.heightDp.coerceIn(78f, 340f).dp.toPx() }
+                  val maxLeft = (containerWidthPx - wPx - marginPx).coerceAtLeast(marginPx)
+                  val maxTop = (containerHeightPx - hPx - bottomPadPx).coerceAtLeast(topMinPx)
+                  val xPx = (w.xFraction * containerWidthPx - wPx / 2f).coerceIn(marginPx, maxLeft)
+                  val yPx = (w.yFraction * containerHeightPx - hPx / 2f).coerceIn(topMinPx, maxTop)
+                  down.position.x in xPx..(xPx + wPx) && down.position.y in yPx..(yPx + hPx)
+                }
+              if (touchedInsideHomeWidget) return@awaitEachGesture
+
               val startOnRightSide = down.position.x >= (containerWidthPx - edgeTriggerWidthPx)
               val startOnLeftSide = down.position.x <= edgeTriggerWidthPx
               var totalDx = 0f
@@ -180,11 +216,11 @@ fun HomeScreen(
                     change.consume()
                     viewModel.openFoldersDrawer()
                     break
-                  } else if (totalDx < -(inwardSwipeThresholdPx * 1.8f)) {
+                  } else if (totalDx < -(inwardSwipeThresholdPx * 1.6f)) {
                     change.consume()
                     viewModel.openAppList()
                     break
-                  } else if (totalDx > (inwardSwipeThresholdPx * 1.8f)) {
+                  } else if (totalDx > (inwardSwipeThresholdPx * 1.6f)) {
                     change.consume()
                     viewModel.openFoldersDrawer()
                     break
@@ -252,8 +288,8 @@ fun HomeScreen(
       }
     }
 
-    // 2. Swappable Wallpaper Widget Slots & MusicPlayerCard (cleanly hidden whenever overlays are active)
-    val homeCanvasWidgets = remember(state.placedWidgets) { state.placedWidgets.filter { it.showOnHome } }
+    // 2. Swappable Main-Screen Widget Slots & MusicPlayerCard (cleanly hidden whenever overlays are active)
+    val homeCanvasWidgets = state.homeWidgets
     Box(
       modifier =
         Modifier.fillMaxSize()
@@ -395,6 +431,70 @@ fun HomeScreen(
         singleTapIconBitmap = singleTapIconBitmap,
       )
 
+      // 4b. Dedicated Left-Edge Widget Closet Trigger (tap or swipe right; yields around center-left widgets)
+      if (!state.homeArrangeMode) {
+        val centerLeftBlocked =
+          remember(state.homeWidgets) {
+            state.homeWidgets.any { it.xFraction < 0.35f && it.yFraction in 0.36f..0.64f }
+          }
+        val handleAlignment = if (centerLeftBlocked) Alignment.TopStart else Alignment.CenterStart
+        Box(
+          contentAlignment = Alignment.CenterStart,
+          modifier =
+            Modifier.align(handleAlignment)
+              .then(if (centerLeftBlocked) Modifier.statusBarsPadding().padding(top = 96.dp) else Modifier)
+              .size(width = 48.dp, height = 104.dp)
+              .clickable(
+                onClickLabel = "Open Widget Closet",
+                onClick = { viewModel.openFoldersDrawer() },
+              )
+              .pointerInput(Unit) {
+                var swipeDx = 0f
+                detectHorizontalDragGestures(
+                  onDragStart = { swipeDx = 0f },
+                  onHorizontalDrag = { _, dragAmount -> swipeDx += dragAmount },
+                  onDragEnd = {
+                    if (swipeDx > 24f) viewModel.openFoldersDrawer()
+                  },
+                )
+              }
+              .padding(start = 4.dp)
+              .testTag("left_closet_handle"),
+        ) {
+          Box(
+            modifier =
+              Modifier.width(4.dp)
+                .height(48.dp)
+                .clip(CircleShape)
+                .background(activeAccentColor.copy(alpha = 0.62f))
+                .border(0.5.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+          )
+        }
+
+        // 4c. Bottom-Start Quick Customize Entry Button
+        Surface(
+          onClick = { viewModel.navigateTo(LauncherRoute.Customize) },
+          shape = CircleShape,
+          color = Color(0x9A0D1119),
+          modifier =
+            Modifier.align(Alignment.BottomStart)
+              .navigationBarsPadding()
+              .padding(start = 18.dp, bottom = 20.dp)
+              .size(48.dp)
+              .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+              .testTag("home_customize_button"),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.Tune,
+              contentDescription = "Open LAWNCHER Customize",
+              tint = Color.White,
+              modifier = Modifier.size(22.dp),
+            )
+          }
+        }
+      }
+
       if (viewModel.zenManager.isZenCurrentlyEnforced(state.settings.zenMode)) {
         val rem = viewModel.zenManager.remainingMinutes(state.settings.zenMode)
         AssistChip(
@@ -457,15 +557,15 @@ fun HomeScreen(
       }
     }
 
-    // 5. Left-Side Single Vertical Scrollable App Widget & Folders Panel
+    // 5. Left-Side Independent Widget Closet & App Folders Panel
     LeftFoldersDrawer(
       visible = state.isFoldersDrawerOpen,
-      placedWidgets = state.placedWidgets,
+      placedWidgets = state.closetWidgets,
       widgetHost = viewModel.widgetHost,
       dashboardSettings = state.settings.widgetDashboard,
       playback = state.playbackState,
       builtInNoteText = state.builtInNoteText,
-      folders = state.folders,
+      folders = remember(state.folders) { state.folders.filter { it.showInCloset } },
       usageSummaries = state.usageSummaries,
       zenActive = viewModel.zenManager.isZenCurrentlyEnforced(state.settings.zenMode),
       allApps = state.allApps,
@@ -475,14 +575,26 @@ fun HomeScreen(
       iconCacheVersion = state.iconCacheVersion,
       onGetCachedIcon = { appItem -> viewModel.getCachedAppIcon(appItem) },
       onLaunchApp = { appItem -> viewModel.launchAppWithChecks(appItem, activity) },
-      onAddBuiltInWidget = { type, placeOnWallpaper ->
-        viewModel.addBuiltInWidget(type = type, showOnHome = placeOnWallpaper)
+      onAddBuiltInWidget = { type, placeOnHome ->
+        viewModel.addBuiltInWidget(
+          type = type,
+          showOnHome = placeOnHome,
+          placementArea =
+            if (placeOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET,
+        )
       },
-      onSaveBoundAndroidWidget = { id, info, placeOnWallpaper ->
-        viewModel.saveBoundAndroidWidget(appWidgetId = id, info = info, showOnHome = placeOnWallpaper)
+      onSaveBoundAndroidWidget = { id, info, placeOnHome ->
+        viewModel.saveBoundAndroidWidget(
+          appWidgetId = id,
+          info = info,
+          showOnHome = placeOnHome,
+          placementArea =
+            if (placeOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET,
+        )
       },
       onUpdateWidget = viewModel::updatePlacedWidget,
       onSwapWidgetOrder = viewModel::swapLeftWidgetOrder,
+      onCopyWidgetToHome = { w -> viewModel.copyWidgetToArea(w, WidgetPlacementArea.HOME_SCREEN) },
       onRemoveWidget = viewModel::removePlacedWidget,
       onUpdateBuiltInNote = { txt -> scope.launch { viewModel.settingsRepo.updateBuiltInNote(txt) } },
       onPlayPauseMedia = { viewModel.mediaRepo.togglePlayPause() },
@@ -532,10 +644,21 @@ fun HomeScreen(
           scope.launch { viewModel.appsRepo.setCustomIcon(appItem, key, null) }
         }
       },
+      onSaveCroppedIcon = viewModel::saveCroppedCustomAppIcon,
       onImportIconUrl = { appItem, url -> viewModel.saveCustomAppIconFromUrl(appItem, url) },
       onSetCustomIconShape = { appItem, shape -> viewModel.setCustomAppIconShape(appItem, shape) },
       onAppInfo = { appItem -> viewModel.appsRepo.openAppInfo(appItem.packageName) },
-      onUninstall = { appItem -> viewModel.appsRepo.requestUninstall(appItem.packageName) },
+      onUninstall = { appItem ->
+        val uninstallIntent = viewModel.appsRepo.buildUninstallIntent(appItem.packageName)
+        pendingUninstallApp = appItem
+        runCatching {
+          uninstallLauncher.launch(uninstallIntent)
+        }.onFailure {
+          pendingUninstallApp = null
+          viewModel.appsRepo.openAppInfo(appItem.packageName)
+          viewModel.showStatus("Opened App Info to uninstall ${appItem.displayName}")
+        }
+      },
       onSendInlineReply = { pkg, msg -> viewModel.notifRepo.sendInlineReply(pkg, msg) },
     )
 
@@ -561,8 +684,6 @@ fun HomeScreen(
           scrubRequestSeq++
           if (!state.isAppListOpen) {
             viewModel.openAppListAtLetter(letter)
-          } else if (state.targetAlphabetLetter != null) {
-            viewModel.setTargetAlphabetLetter(letter)
           }
         },
         onScrubStateChanged = { letter, _ -> scrubLetterState.value = letter },
@@ -756,6 +877,7 @@ fun HomeScreen(
                                   info = info,
                                   stackGroupId = groupId,
                                   showOnHome = true,
+                                  placementArea = WidgetPlacementArea.HOME_SCREEN,
                                 )
                               }
                             } else {

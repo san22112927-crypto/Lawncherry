@@ -5,10 +5,13 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -17,10 +20,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.model.*
+import com.example.ui.components.MusicPlayerCard
+import com.example.ui.components.RenderSingleWidgetContent
+import com.example.ui.components.resolveWidgetShape
 import com.example.viewmodel.LauncherUiState
 import com.example.viewmodel.LauncherViewModel
 import kotlin.math.roundToInt
@@ -41,14 +53,15 @@ fun WidgetsSettingsScreen(
   var pendingWidgetId by remember { mutableIntStateOf(-1) }
   var pendingProvider by remember { mutableStateOf<AppWidgetProviderInfo?>(null) }
   var pendingStackGroupId by remember { mutableStateOf<String?>(null) }
-  var pendingShowOnHome by remember { mutableStateOf(true) }
+  var pendingArea by remember { mutableStateOf(WidgetPlacementArea.HOME_SCREEN) }
+  var selectedAreaTab by remember { mutableStateOf(WidgetPlacementArea.HOME_SCREEN) }
 
   val configLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
       val info = pendingProvider
       val id = pendingWidgetId
       val groupId = pendingStackGroupId
-      val onHome = pendingShowOnHome
+      val targetArea = pendingArea
       pendingProvider = null
       pendingWidgetId = -1
       pendingStackGroupId = null
@@ -57,7 +70,8 @@ fun WidgetsSettingsScreen(
           appWidgetId = id,
           info = info,
           stackGroupId = groupId,
-          showOnHome = onHome,
+          showOnHome = targetArea == WidgetPlacementArea.HOME_SCREEN,
+          placementArea = targetArea,
         )
       } else if (id >= 0) {
         viewModel.widgetHost.deleteAllocatedWidgetId(id)
@@ -69,7 +83,7 @@ fun WidgetsSettingsScreen(
       val info = pendingProvider
       val id = pendingWidgetId
       val groupId = pendingStackGroupId
-      val onHome = pendingShowOnHome
+      val targetArea = pendingArea
       if (result.resultCode == Activity.RESULT_OK && info != null && id >= 0) {
         val cfgIntent = viewModel.widgetHost.createConfigureIntentIfNeeded(info, id)
         if (cfgIntent != null) {
@@ -82,7 +96,8 @@ fun WidgetsSettingsScreen(
             appWidgetId = id,
             info = info,
             stackGroupId = groupId,
-            showOnHome = onHome,
+            showOnHome = targetArea == WidgetPlacementArea.HOME_SCREEN,
+            placementArea = targetArea,
           )
         }
       } else {
@@ -95,16 +110,108 @@ fun WidgetsSettingsScreen(
 
   val scope = rememberCoroutineScope()
   val dash = state.settings.widgetDashboard
+  val areaWidgets =
+    remember(selectedAreaTab, state.homeWidgets, state.closetWidgets) {
+      if (selectedAreaTab == WidgetPlacementArea.HOME_SCREEN) state.homeWidgets else state.closetWidgets
+    }
+  val otherArea =
+    if (selectedAreaTab == WidgetPlacementArea.HOME_SCREEN) WidgetPlacementArea.WIDGET_CLOSET
+    else WidgetPlacementArea.HOME_SCREEN
 
   StudioScaffold(title = "Widgets", onBack = onBack) {
+    // Independent Widget Collection Switcher (Main Screen vs Widget Closet)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+      FilterChip(
+        selected = selectedAreaTab == WidgetPlacementArea.HOME_SCREEN,
+        onClick = { selectedAreaTab = WidgetPlacementArea.HOME_SCREEN },
+        label = { Text("Main Screen (${state.homeWidgets.size})") },
+        modifier = Modifier.weight(1f).testTag("widgets_tab_HOME_SCREEN"),
+      )
+      FilterChip(
+        selected = selectedAreaTab == WidgetPlacementArea.WIDGET_CLOSET,
+        onClick = { selectedAreaTab = WidgetPlacementArea.WIDGET_CLOSET },
+        label = { Text("Widget Closet (${state.closetWidgets.size})") },
+        modifier = Modifier.weight(1f).testTag("widgets_tab_WIDGET_CLOSET"),
+      )
+    }
+
+    // Live Area Widget Preview Stage
+    Surface(
+      shape = RoundedCornerShape(22.dp),
+      color = MaterialTheme.colorScheme.surfaceContainer,
+      modifier = Modifier.fillMaxWidth().testTag("widgets_area_live_preview"),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = "Live Preview • ${selectedAreaTab.displayName}",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(16.dp))
+              .background(Brush.verticalGradient(listOf(Color(0xFF0A101D), Color(0xFF141D2E))))
+              .padding(12.dp),
+        ) {
+          if (areaWidgets.isEmpty()) {
+            Text(
+              text = "No widgets in ${selectedAreaTab.displayName} yet. Main Screen and Widget Closet remain completely independent.",
+              color = Color.White.copy(alpha = 0.72f),
+              style = MaterialTheme.typography.bodySmall,
+              modifier = Modifier.padding(vertical = 18.dp),
+            )
+          } else {
+            val previewLead = areaWidgets.first()
+            val previewShape = resolveWidgetShape(previewLead.widgetShape, previewLead.cornerRadiusDp)
+            Box(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .height(previewLead.heightDp.coerceIn(90f, 190f).dp)
+                  .clip(previewShape)
+                  .background(
+                    if (previewLead.showCardBackground) {
+                      Color(0xD40F172A).copy(alpha = previewLead.alpha.coerceIn(0.25f, 0.96f))
+                    } else Color.Transparent
+                  )
+                  .then(
+                    if (dash.showCardBorders) Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), previewShape)
+                    else Modifier
+                  ),
+            ) {
+              RenderSingleWidgetContent(
+                widget = previewLead,
+                widgetHost = viewModel.widgetHost,
+                widthDp = 280f,
+                heightDp = previewLead.heightDp.coerceIn(90f, 190f),
+                playback = state.playbackState,
+                builtInNoteText = state.builtInNoteText,
+                folders = state.folders,
+                usageSummaries = state.usageSummaries,
+                zenActive = viewModel.zenManager.isZenCurrentlyEnforced(state.settings.zenMode),
+                onUpdateBuiltInNote = {},
+                onPlayPauseMedia = {},
+                onLaunchFolderApp = {},
+                onTakeBreakClick = {},
+                onToggleZenClick = {},
+                onPlayWelcomeChime = {},
+              )
+            }
+          }
+        }
+      }
+    }
+
     StudioCard(
-      title = "Wallpaper Slots vs Left Horizontal Deck",
-      subtitle = "The Left Panel is a clean horizontal widget deck (empty by default until you add widgets). Place widgets onto the Home Wallpaper and pair them into a slot to swipe left ↔ right in place.",
+      title = "${selectedAreaTab.displayName} Actions",
+      subtitle = "Changes apply ONLY to ${selectedAreaTab.displayName}. Widgets added here never auto-appear in ${otherArea.displayName}.",
     ) {
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         Button(
           onClick = {
-            systemPickerAddToHome = true
+            systemPickerAddToHome = selectedAreaTab == WidgetPlacementArea.HOME_SCREEN
+            pendingArea = selectedAreaTab
             pendingStackGroupId = null
             showSystemWidgetPicker = true
           },
@@ -120,7 +227,7 @@ fun WidgetsSettingsScreen(
         ) {
           Icon(Icons.Rounded.OpenWith, contentDescription = null)
           Spacer(Modifier.width(6.dp))
-          Text("Edit on Wallpaper")
+          Text("Edit on Home")
         }
       }
     }
@@ -174,8 +281,8 @@ fun WidgetsSettingsScreen(
     }
 
     StudioCard(
-      title = "Built-in Launcher Widgets",
-      subtitle = "Add live widgets directly to your Wallpaper (for swipable slots) or Left Vertical Feed",
+      title = "Add Built-in Widget to ${selectedAreaTab.displayName}",
+      subtitle = "Adds directly to ${selectedAreaTab.displayName} without touching ${otherArea.displayName}.",
     ) {
       WidgetType.entries
         .filter { it != WidgetType.ANDROID_APP_WIDGET }
@@ -189,34 +296,31 @@ fun WidgetsSettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Text(type.displayName, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-              FilledTonalButton(
-                onClick = { viewModel.addBuiltInWidget(type = type, showOnHome = true) },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.height(34.dp),
-              ) {
-                Text("Wallpaper", style = MaterialTheme.typography.labelMedium)
-              }
-              OutlinedButton(
-                onClick = { viewModel.addBuiltInWidget(type = type, showOnHome = false) },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.height(34.dp),
-              ) {
-                Text("Left Feed", style = MaterialTheme.typography.labelMedium)
-              }
+            FilledTonalButton(
+              onClick = {
+                viewModel.addBuiltInWidget(
+                  type = type,
+                  showOnHome = selectedAreaTab == WidgetPlacementArea.HOME_SCREEN,
+                  placementArea = selectedAreaTab,
+                )
+              },
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+              modifier = Modifier.height(34.dp).testTag("add_builtin_${selectedAreaTab.name}_${type.name}"),
+            ) {
+              Text("Add", style = MaterialTheme.typography.labelMedium)
             }
           }
         }
     }
 
-    StudioCard(title = "Active Widgets, Stacks & Shapes (${state.placedWidgets.size})") {
-      if (state.placedWidgets.isEmpty()) {
+    StudioCard(title = "${selectedAreaTab.displayName} Widgets (${areaWidgets.size})") {
+      if (areaWidgets.isEmpty()) {
         Text(
-          "No widgets placed yet. Add a built-in or system widget above.",
+          "No widgets placed in ${selectedAreaTab.displayName} yet. Add a built-in or system widget above.",
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       } else {
-        state.placedWidgets.forEach { widget ->
+        areaWidgets.forEach { widget ->
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -227,38 +331,32 @@ fun WidgetsSettingsScreen(
                 Text(widget.label.ifBlank { widget.widgetType.displayName }, fontWeight = FontWeight.SemiBold)
                 val locationText =
                   when {
-                    widget.showOnHome && !widget.stackGroupId.isNullOrBlank() ->
-                      "Wallpaper • Swappable Stack (${widget.stackGroupId})"
-                    widget.showOnHome -> "Wallpaper Slot • Single"
-                    else -> "Left Vertical Feed"
+                    selectedAreaTab == WidgetPlacementArea.HOME_SCREEN && !widget.stackGroupId.isNullOrBlank() ->
+                      "Main Screen • Swappable Stack"
+                    selectedAreaTab == WidgetPlacementArea.HOME_SCREEN -> "Main Screen Slot"
+                    else -> "Widget Closet Item"
                   }
                 Text(
                   locationText,
                   style = MaterialTheme.typography.bodySmall,
-                  color = if (widget.showOnHome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                  color = MaterialTheme.colorScheme.primary,
                 )
               }
               Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!widget.stackGroupId.isNullOrBlank()) {
                   TextButton(onClick = { viewModel.unstackWidget(widget) }) { Text("Unstack") }
                 }
-                if (widget.showOnHome) {
-                  TextButton(onClick = { pairTargetWidget = widget }) { Text("Pair +") }
+                TextButton(onClick = { pairTargetWidget = widget }) { Text("Pair +") }
+                if (widget.widgetType != WidgetType.ANDROID_APP_WIDGET) {
+                  TextButton(onClick = { viewModel.copyWidgetToArea(widget, otherArea) }) {
+                    Text(if (otherArea == WidgetPlacementArea.HOME_SCREEN) "Copy Home" else "Copy Closet")
+                  }
                 }
                 IconButton(onClick = { viewModel.removePlacedWidget(widget) }) {
                   Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove widget")
                 }
               }
             }
-
-            LabeledSwitchRow(
-              label = "Pin on Wallpaper (Swappable)",
-              description = "Off keeps it in the vertically-scrollable Left Panel only; On lets you position, shape, and swipe between paired widgets on Wallpaper",
-              checked = widget.showOnHome,
-              onCheckedChange = { checked ->
-                viewModel.updatePlacedWidget(widget.copy(showOnHome = checked))
-              },
-            )
 
             ChipSelectorRow(
               label = "Widget Shape",
@@ -334,7 +432,8 @@ fun WidgetsSettingsScreen(
   }
 
   pairTargetWidget?.let { target ->
-    val existingCandidates = state.placedWidgets.filter { it.id != target.id && it.stackGroupId != target.stackGroupId }
+    val existingCandidates =
+      areaWidgets.filter { it.id != target.id && it.stackGroupId != target.stackGroupId }
     var pairTab by remember { mutableIntStateOf(0) }
     AlertDialog(
       onDismissRequest = { pairTargetWidget = null },
@@ -342,7 +441,7 @@ fun WidgetsSettingsScreen(
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
-            "Both widgets share one spot on your wallpaper—swipe horizontally between them.",
+            "Both widgets share one slot in ${target.placementArea.displayName}—swipe horizontally between them.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -382,7 +481,7 @@ fun WidgetsSettingsScreen(
                       }
                       pairTargetWidget = null
                       pendingStackGroupId = groupId
-                      pendingShowOnHome = true
+                      pendingArea = target.placementArea
                       val allocatedId = viewModel.widgetHost.allocateWidgetId()
                       if (viewModel.widgetHost.tryBindWidget(allocatedId, info)) {
                         val cfg = viewModel.widgetHost.createConfigureIntentIfNeeded(info, allocatedId)
@@ -395,7 +494,8 @@ fun WidgetsSettingsScreen(
                             appWidgetId = allocatedId,
                             info = info,
                             stackGroupId = groupId,
-                            showOnHome = true,
+                            showOnHome = target.placementArea == WidgetPlacementArea.HOME_SCREEN,
+                            placementArea = target.placementArea,
                           )
                           pendingStackGroupId = null
                         }
@@ -439,7 +539,7 @@ fun WidgetsSettingsScreen(
   if (showSystemWidgetPicker) {
     AlertDialog(
       onDismissRequest = { showSystemWidgetPicker = false },
-      title = { Text("Add System Widget") },
+      title = { Text("Add System Widget (${pendingArea.displayName})") },
       text = {
         if (providers.isEmpty()) {
           Text("No third-party AppWidget providers found on this device.")
@@ -450,7 +550,6 @@ fun WidgetsSettingsScreen(
               TextButton(
                 onClick = {
                   showSystemWidgetPicker = false
-                  pendingShowOnHome = systemPickerAddToHome
                   val allocatedId = viewModel.widgetHost.allocateWidgetId()
                   if (viewModel.widgetHost.tryBindWidget(allocatedId, info)) {
                     val cfgIntent = viewModel.widgetHost.createConfigureIntentIfNeeded(info, allocatedId)
@@ -463,7 +562,8 @@ fun WidgetsSettingsScreen(
                         appWidgetId = allocatedId,
                         info = info,
                         stackGroupId = pendingStackGroupId,
-                        showOnHome = systemPickerAddToHome,
+                        showOnHome = pendingArea == WidgetPlacementArea.HOME_SCREEN,
+                        placementArea = pendingArea,
                       )
                       pendingStackGroupId = null
                     }
@@ -503,8 +603,67 @@ fun MusicPlayerSettingsScreen(
 ) {
   val scope = rememberCoroutineScope()
   val cfg = state.settings.musicPlayer
+  var previewW by remember { mutableIntStateOf(300) }
+  var previewH by remember { mutableIntStateOf(180) }
 
   StudioScaffold(title = "Music Player", onBack = onBack) {
+    // Live Music Card Preview Box
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(172.dp)
+          .clip(RoundedCornerShape(22.dp))
+          .background(Brush.verticalGradient(listOf(Color(0xFF0A101D), Color(0xFF141D2E))))
+          .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
+          .onSizeChanged {
+            previewW = it.width
+            previewH = it.height
+          }
+          .testTag("music_player_live_preview"),
+    ) {
+      val previewPlayback =
+        if (state.playbackState.isActive) state.playbackState
+        else MediaPlaybackState(
+          isActive = true,
+          isPlaying = true,
+          title = "Midnight Telemetry",
+          artist = "Sample Track Preview",
+          packageName = "",
+          outputDeviceName = "Phone Speaker",
+        )
+      MusicPlayerCard(
+        settings = cfg.copy(enabled = true, alwaysShowWhenIdle = true, xFraction = 0.5f, yFraction = 0.18f),
+        playback = previewPlayback,
+        hasMediaSessionPermission = true,
+        containerWidthPx = previewW,
+        containerHeightPx = previewH,
+        onPlayPause = {},
+        onSkipNext = {},
+        onSkipPrevious = {},
+        onToggleMode = {
+          scope.launch {
+            viewModel.settingsRepo.updateMusicPlayer { cur ->
+              cur.copy(mode = if (cur.mode == MusicPlayerMode.COMPACT) MusicPlayerMode.EXPANDED else MusicPlayerMode.COMPACT)
+            }
+          }
+        },
+        onOpenPlayerApp = {},
+        onGrantMediaAccess = {},
+      )
+      OutlinedButton(
+        onClick = {
+          scope.launch {
+            viewModel.settingsRepo.updateMusicPlayer { MusicPlayerSettings() }
+            viewModel.showStatus("Music player reset to defaults")
+          }
+        },
+        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).height(30.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+      ) {
+        Text("Reset", fontSize = 11.sp, color = Color.White)
+      }
+    }
+
     StudioCard(
       title = "Universal MediaSession Player",
       subtitle = "Works across installed music and podcast players using Android MediaSession.",
@@ -650,6 +809,43 @@ fun NotificationsSettingsScreen(
   val cfg = state.settings.notifications
 
   StudioScaffold(title = "Notifications", onBack = onBack) {
+    // Live App-Drawer Notification Preview
+    Surface(
+      shape = RoundedCornerShape(22.dp),
+      color = Color(0xFF0B111C),
+      modifier =
+        Modifier.fillMaxWidth()
+          .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
+          .testTag("notifications_live_preview"),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Messages", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        if (cfg.showSummariesInAppList) {
+          Column(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha = 0.45f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+          ) {
+            if (cfg.defaultPrivacy != NotificationPrivacyDefault.SHOW_PREVIEW) {
+              Text("2 unread", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+            } else {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Alex", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                Text("2 unread", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
+              }
+              Text("On my way in 10 mins — reply ready: ${if (cfg.inlineReplyEnabled) "Yes" else "Off"}", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+            }
+          }
+        } else {
+          Text("App summaries hidden (standard clean list)", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+        }
+      }
+    }
+
     StudioCard(
       title = "Notification Access",
       subtitle = "Android system notifications remain untouched in the top shade. Access is only used to show summaries under matching apps in your list.",

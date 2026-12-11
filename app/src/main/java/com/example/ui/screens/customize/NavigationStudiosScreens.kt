@@ -17,9 +17,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -28,7 +30,11 @@ import com.example.data.apps.IconPackHelper
 import com.example.model.*
 import com.example.ui.components.AlphabetIndexBar
 import com.example.ui.components.AppIconCustomizerDialog
+import com.example.ui.components.DoodledGlyphCanvas
+import com.example.ui.components.defaultDoodleKeyForApp
 import com.example.ui.components.iconForFloatingAction
+import com.example.ui.theme.toComposeFontWeight
+import com.example.ui.theme.toFontFamily
 import com.example.viewmodel.LauncherUiState
 import com.example.viewmodel.LauncherViewModel
 import kotlin.math.roundToInt
@@ -48,6 +54,112 @@ fun AppListSettingsScreen(
   var activeIconAppKey by remember { mutableStateOf<String?>(null) }
 
   StudioScaffold(title = "App Drawer & Icons", onBack = onBack) {
+    // Live WYSIWYG App Drawer & Icons Preview
+    val previewBg = cfg.backgroundColorArgb.toComposeColor().copy(alpha = cfg.backgroundAlpha.coerceIn(0.12f, 0.95f))
+    val previewTxt = cfg.textColorArgb.toComposeColor().copy(alpha = cfg.textAlpha.coerceIn(0.3f, 1f))
+    val previewFont = cfg.font.toFontFamily()
+    val previewWeight = cfg.fontWeight.toComposeFontWeight()
+    val previewIconSize = (cfg.iconSizeDp * 0.72f).coerceIn(18f, 38f).dp
+    val previewIconShape =
+      if (cfg.iconStyle == AppIconStyle.MINIMAL_CIRCLE) CircleShape
+      else RoundedCornerShape(cfg.iconCornerRadiusDp.coerceIn(0f, 24f).dp)
+    val previewSampleApps = remember(state.visibleApps, cfg.listOrder) {
+      val base = state.visibleApps.take(4)
+      if (cfg.listOrder == AppListOrder.REVERSE_ALPHABETICAL) base.reversed() else base
+    }
+
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .clip(RoundedCornerShape(22.dp))
+          .background(Brush.verticalGradient(listOf(Color(0xFF0A101C), Color(0xFF131B2A))))
+          .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
+          .testTag("app_list_live_preview"),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().background(previewBg).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(cfg.spacingDp.coerceIn(2f, 14f).dp),
+      ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Text("Live Drawer Preview", style = MaterialTheme.typography.labelSmall, color = previewTxt.copy(alpha = 0.72f))
+          TextButton(
+            onClick = {
+              scope.launch {
+                viewModel.settingsRepo.updateAppList { AppListSettings() }
+                viewModel.showStatus("App Drawer reset to defaults")
+              }
+            },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.height(28.dp),
+          ) {
+            Text("Reset", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+          }
+        }
+        if (cfg.showSectionHeaders) {
+          Text(
+            text = "A",
+            fontFamily = previewFont,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = state.settings.alphabetNav.activeColorArgb.toComposeColor(),
+          )
+        }
+        val names =
+          if (previewSampleApps.isNotEmpty()) previewSampleApps.map { it.displayName }
+          else listOf("Camera", "Clock", "Messages")
+        names.forEachIndexed { idx, appLabel ->
+          val iconAlign =
+            when (cfg.alignment) {
+              ListAlignment.START -> Arrangement.Start
+              ListAlignment.CENTER -> Arrangement.Center
+              ListAlignment.END -> Arrangement.End
+            }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = iconAlign,
+          ) {
+            if (cfg.rowOrientation != AppRowOrientation.ICON_END && cfg.iconStyle != AppIconStyle.TEXT_ONLY) {
+              Box(
+                modifier =
+                  Modifier.size(previewIconSize)
+                    .clip(previewIconShape)
+                    .background(previewTxt.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(Icons.Rounded.Apps, contentDescription = null, tint = previewTxt, modifier = Modifier.size(14.dp))
+              }
+              Spacer(Modifier.width(10.dp))
+            }
+            Text(
+              text = appLabel,
+              style =
+                TextStyle(
+                  fontFamily = previewFont,
+                  fontSize = cfg.textSizeSp.coerceIn(13f, 22f).sp,
+                  fontWeight = previewWeight,
+                  letterSpacing = cfg.letterSpacingSp.sp,
+                  color = previewTxt,
+                ),
+              maxLines = 1,
+            )
+            if (cfg.rowOrientation == AppRowOrientation.ICON_END && cfg.iconStyle != AppIconStyle.TEXT_ONLY) {
+              Spacer(Modifier.width(10.dp))
+              Box(
+                modifier =
+                  Modifier.size(previewIconSize)
+                    .clip(previewIconShape)
+                    .background(previewTxt.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(Icons.Rounded.Apps, contentDescription = null, tint = previewTxt, modifier = Modifier.size(14.dp))
+              }
+            }
+          }
+        }
+      }
+    }
+
     StudioCard(
       title = "Drawer Layout, Orientation & Order",
       subtitle = "Keep a fast vertical A–Z list while customizing icon placement, flow direction, and transitions",
@@ -337,6 +449,7 @@ fun AppListSettingsScreen(
           scope.launch { viewModel.appsRepo.setCustomIcon(item, key, null) }
         }
       },
+      onSaveCroppedIcon = viewModel::saveCroppedCustomAppIcon,
       onImportIconUrl = { item, url -> viewModel.saveCustomAppIconFromUrl(item, url) },
       onSetCustomIconShape = { item, shape -> viewModel.setCustomAppIconShape(item, shape) },
       onDismiss = { activeIconAppKey = null },
@@ -535,7 +648,78 @@ fun FloatingButtonSettingsScreen(
   val cfg = state.settings.floatingButton
   var editingSlot by remember { mutableStateOf<FloatingGestureSlot?>(null) }
 
+  val previewShape =
+    when (cfg.shape) {
+      ButtonShape.CIRCLE, ButtonShape.PILL -> CircleShape
+      ButtonShape.SQUIRCLE -> RoundedCornerShape(16.dp)
+      ButtonShape.DIAMOND -> RoundedCornerShape(8.dp)
+    }
+  val singleBinding = cfg.bindings[FloatingGestureSlot.SINGLE_TAP] ?: FloatingGestureBinding()
+
   StudioScaffold(title = "Floating + Quick Launch", onBack = onBack) {
+    // Live Floating Button Stage Preview
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(176.dp)
+          .clip(RoundedCornerShape(22.dp))
+          .background(Brush.verticalGradient(listOf(Color(0xFF0A101D), Color(0xFF151E30))))
+          .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
+          .padding(14.dp)
+          .testTag("floating_button_live_preview"),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().align(Alignment.TopStart),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("Live Floating (+) Preview", color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp)
+        OutlinedButton(
+          onClick = {
+            scope.launch {
+              viewModel.settingsRepo.updateFloatingButton { FloatingButtonSettings() }
+              viewModel.showStatus("Floating button reset to defaults")
+            }
+          },
+          modifier = Modifier.height(28.dp),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+        ) {
+          Text("Reset", fontSize = 11.sp, color = Color.White)
+        }
+      }
+      if (cfg.enabled) {
+        Box(
+          modifier =
+            Modifier.align(Alignment.BottomEnd)
+              .padding(
+                end = ((1f - cfg.xFraction.coerceIn(0.1f, 0.9f)) * 120f).dp,
+                bottom = ((1f - cfg.yFraction.coerceIn(0.1f, 0.9f)) * 60f).dp,
+              )
+              .size(cfg.sizeDp.coerceIn(48f, 76f).dp)
+              .clip(previewShape)
+              .background(cfg.colorArgb.toComposeColor().copy(alpha = cfg.alpha.coerceIn(0.25f, 1f)))
+              .then(
+                if (cfg.effect == VisualEffectStyle.RING) {
+                  Modifier.border(2.dp, cfg.iconColorArgb.toComposeColor().copy(alpha = 0.7f), previewShape)
+                } else Modifier
+              ),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = iconForFloatingAction(singleBinding.actionType),
+            contentDescription = "Floating shortcut preview",
+            tint = cfg.iconColorArgb.toComposeColor(),
+          )
+        }
+      } else {
+        Text(
+          "Button Hidden on Home",
+          color = Color.White.copy(alpha = 0.6f),
+          modifier = Modifier.align(Alignment.Center),
+        )
+      }
+    }
+
     StudioCard(
       title = "Direct-Launch Floating (+) Button",
       subtitle = "Tap, long press, or swipe the + trigger to jump straight into your chosen app or tool without an intermediate popup panel.",

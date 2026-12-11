@@ -1,9 +1,18 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.app.WallpaperManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
+import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.fragment.app.FragmentActivity
@@ -70,6 +79,8 @@ data class LauncherUiState(
   val allApps: List<InstalledApp> = emptyList(),
   val themes: List<ModularTheme> = emptyList(),
   val placedWidgets: List<PlacedWidget> = emptyList(),
+  val homeWidgets: List<PlacedWidget> = emptyList(),
+  val closetWidgets: List<PlacedWidget> = emptyList(),
   val folders: List<AppFolder> = emptyList(),
   val usageSummaries: List<AppUsageSummary> = emptyList(),
   val hasUsageStatsAccess: Boolean = false,
@@ -133,6 +144,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var cachedSecretType: SecretGestureType = SecretGestureType.LETTER
   private var cachedRecoveryHash: String? = null
 
+  var useExternalCustomizeActivity: Boolean = false
+  private val _openCustomizeExternal = MutableSharedFlow<LauncherRoute>(extraBufferCapacity = 4)
+  val openCustomizeExternal: SharedFlow<LauncherRoute> = _openCustomizeExternal.asSharedFlow()
+  private val _arrangeModeRequested = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+  val arrangeModeRequested: SharedFlow<Unit> = _arrangeModeRequested.asSharedFlow()
+
   private val coreDataFlow =
     combine(
       settingsRepo.settingsFlow.map { it to true }.onStart { emit(LauncherSettings() to false) },
@@ -144,14 +161,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       CoreBundle(settings, loaded, allApps, themes, widgets, summaries)
     }
 
+  private val usageSummariesFlow: Flow<List<AppUsageSummary>> =
+    combine(appsRepo.appsFlow, usageBreaker.rulesFlow, _usageMinutesMap) { allApps, rules, usageMap ->
+      allApps
+        .asSequence()
+        .filter { !it.isHidden }
+        .map { appItem ->
+          AppUsageSummary(
+            packageName = appItem.packageName,
+            minutesUsedToday = usageMap[appItem.packageName] ?: 0,
+            rule = rules[appItem.packageName],
+          )
+        }
+        .sortedWith(
+          compareByDescending<AppUsageSummary> { it.rule != null }
+            .thenByDescending { it.minutesUsedToday }
+        )
+        .toList()
+    }
+
   private val workspaceDataFlow =
     combine(
       foldersRepo.foldersFlow,
-      usageBreaker.rulesFlow,
-      _usageMinutesMap,
+      usageSummariesFlow,
       _hasUsageStatsAccess,
-    ) { folders, rules, usageMap, hasUsage ->
-      WorkspaceBundle(folders, rules, usageMap, hasUsage)
+    ) { folders, usageSummaries, hasUsage ->
+      WorkspaceBundle(folders, usageSummaries, hasUsage)
     }
 
   private val uiFlagsFlow =
@@ -202,19 +237,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     ) { (core, workspace, flags), (modes, meta, dialogs) ->
       val visible = core.allApps.filter { !it.isHidden }
       val hidden = core.allApps.filter { it.isHidden }
-      val summariesList =
-        visible
-          .map { appItem ->
-            AppUsageSummary(
-              packageName = appItem.packageName,
-              minutesUsedToday = workspace.usageMap[appItem.packageName] ?: 0,
-              rule = workspace.rules[appItem.packageName],
-            )
-          }
-          .sortedWith(
-            compareByDescending<AppUsageSummary> { it.rule != null }
-              .thenByDescending { it.minutesUsedToday }
-          )
+      val homeOnly = core.widgets.filter { it.placementArea == WidgetPlacementArea.HOME_SCREEN }
+      val closetOnly = core.widgets.filter { it.placementArea == WidgetPlacementArea.WIDGET_CLOSET }
 
       LauncherUiState(
         settings = core.settings,
@@ -223,8 +247,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         allApps = core.allApps,
         themes = core.themes,
         placedWidgets = core.widgets,
+        homeWidgets = homeOnly,
+        closetWidgets = closetOnly,
         folders = workspace.folders,
-        usageSummaries = summariesList,
+        usageSummaries = workspace.usageSummaries,
         hasUsageStatsAccess = workspace.hasUsageAccess,
         notificationSummaries = core.summaries,
         playbackState = meta.playback,
@@ -260,8 +286,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   private data class WorkspaceBundle(
     val folders: List<AppFolder>,
-    val rules: Map<String, AppUsageRule>,
-    val usageMap: Map<String, Int>,
+    val usageSummaries: List<AppUsageSummary>,
     val hasUsageAccess: Boolean,
   )
 
@@ -382,7 +407,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     return false
   }
 
+  fun seedInitialRoute(route: LauncherRoute) {
+    _routeStack.value = listOf(route)
+  }
+
   fun navigateTo(route: LauncherRoute) {
+    if (useExternalCustomizeActivity && route != LauncherRoute.Home) {
+      _openCustomizeExternal.tryEmit(route)
+      return
+    }
     _routeStack.value = _routeStack.value + route
   }
 
@@ -446,7 +479,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     _widgetEditMode.value = enabled
     _buttonRepositionMode.value = enabled
     if (enabled) {
-      _routeStack.value = listOf(LauncherRoute.Home)
+      if (!useExternalCustomizeActivity) {
+        _arrangeModeRequested.tryEmit(Unit)
+      }
+      if (useExternalCustomizeActivity) {
+        _routeStack.value = listOf(LauncherRoute.Home)
+      }
       _isAppListOpen.value = false
       _isFoldersDrawerOpen.value = false
     }
@@ -723,8 +761,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         linkedFolderId = folder.id,
         customLabel = folder.name,
         showOnHome = true,
+        placementArea = WidgetPlacementArea.HOME_SCREEN,
       )
-      _statusMessage.value = "${folder.name} added to home widgets."
+      _statusMessage.value = "${folder.name} added to Main Screen widgets."
     }
   }
 
@@ -824,24 +863,186 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  /**
+   * Applies static bundled, custom photo, or a rendered gradient snapshot of the live preset
+   * to the Android Home Screen, Lock Screen, or both via WallpaperManager.
+   */
+  fun applyWallpaperToSystemScreens(targetFlags: Int) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val w = uiState.value.settings.wallpaper
+      if (w.source == WallpaperSource.SYSTEM_LIVE) {
+        _statusMessage.value = "Wallpaper source is already reading your system wallpaper."
+        return@launch
+      }
+      val wm = WallpaperManager.getInstance(app)
+      val bitmap: Bitmap? =
+        when (w.source) {
+          WallpaperSource.BUNDLED -> {
+            val scene = BundledWallpaper.entries.firstOrNull { it.id == w.bundledId } ?: BundledWallpaper.F1_PADDOCK
+            BitmapFactory.decodeResource(app.resources, scene.drawableResId)
+          }
+          WallpaperSource.CUSTOM_IMAGE -> {
+            val path = w.customUri
+            if (!path.isNullOrBlank() && File(path).exists()) {
+              BitmapFactory.decodeFile(path)
+            } else {
+              null
+            }
+          }
+          WallpaperSource.LIVE_CANVAS -> {
+            val preset = LiveWallpaperPreset.entries.firstOrNull { it.id == w.livePresetId } ?: LiveWallpaperPreset.AURORA_SILK
+            renderLivePresetStaticBitmap(preset)
+          }
+          WallpaperSource.SYSTEM_LIVE -> null
+        }
+      if (bitmap == null) {
+        _statusMessage.value = "Could not load selected wallpaper image."
+        return@launch
+      }
+      val applied =
+        runCatching {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            wm.setBitmap(bitmap, null, true, targetFlags)
+          } else {
+            wm.setBitmap(bitmap)
+          }
+          true
+        }.getOrDefault(false)
+      bitmap.recycle()
+      val targetName =
+        when (targetFlags) {
+          WallpaperManager.FLAG_LOCK -> "Lock Screen"
+          WallpaperManager.FLAG_SYSTEM -> "System Home"
+          else -> "System Home & Lock Screen"
+        }
+      _statusMessage.value =
+        if (applied) {
+          if (w.source == WallpaperSource.LIVE_CANVAS) {
+            "Applied static color snapshot to $targetName (animated scenes run inside LAWNCHER Home)."
+          } else {
+            "Wallpaper applied to $targetName."
+          }
+        } else {
+          "Android blocked setting wallpaper on $targetName. Check system permissions."
+        }
+    }
+  }
+
+  private fun renderLivePresetStaticBitmap(preset: LiveWallpaperPreset): Bitmap {
+    val width = 1080
+    val height = 2400
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint =
+      Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader =
+          android.graphics.LinearGradient(
+            0f,
+            0f,
+            width.toFloat(),
+            height.toFloat(),
+            intArrayOf(preset.primaryArgb.toInt(), preset.secondaryArgb.toInt(), preset.accentArgb.toInt()),
+            floatArrayOf(0f, 0.65f, 1f),
+            android.graphics.Shader.TileMode.CLAMP,
+          )
+      }
+    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+    return bmp
+  }
+
   fun saveCustomAppIconFromUri(installedApp: InstalledApp, uri: Uri) {
+    saveCroppedCustomAppIcon(installedApp, uri, offsetXFraction = 0f, offsetYFraction = 0f, zoomScale = 1f)
+  }
+
+  fun saveCroppedCustomAppIcon(
+    installedApp: InstalledApp,
+    uri: Uri,
+    offsetXFraction: Float,
+    offsetYFraction: Float,
+    zoomScale: Float,
+  ) {
     viewModelScope.launch(Dispatchers.IO) {
       val savedPath =
         runCatching {
+          val decoded = decodeOrientedBitmapFromUri(uri, maxDim = 1024) ?: return@runCatching null
+          val outSize = 256
+          val target = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
+          val canvas = Canvas(target)
+          val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+          val srcW = decoded.width.toFloat()
+          val srcH = decoded.height.toFloat()
+          // Fit shortest side to cover the square crop viewport, then scale by user zoomScale
+          val baseScale = maxOf(outSize / srcW, outSize / srcH) * zoomScale.coerceIn(1f, 4f)
+          val drawnW = srcW * baseScale
+          val drawnH = srcH * baseScale
+
+          val maxShiftX = ((drawnW - outSize) / 2f).coerceAtLeast(0f)
+          val maxShiftY = ((drawnH - outSize) / 2f).coerceAtLeast(0f)
+          val left = (outSize - drawnW) / 2f + (offsetXFraction.coerceIn(-1f, 1f) * maxShiftX)
+          val top = (outSize - drawnH) / 2f + (offsetYFraction.coerceIn(-1f, 1f) * maxShiftY)
+
+          val dstRect = android.graphics.RectF(left, top, left + drawnW, top + drawnH)
+          canvas.drawBitmap(decoded, null, dstRect, paint)
+          decoded.recycle()
+
           val safeName = installedApp.packageName.replace('.', '_')
           app.filesDir
             .listFiles { f -> f.name.startsWith("icon_${safeName}") && f.name.endsWith(".png") }
             ?.forEach { it.delete() }
           val dest = File(app.filesDir, "icon_${safeName}_${System.currentTimeMillis()}.png")
-          app.contentResolver.openInputStream(uri)?.use { input ->
-            dest.outputStream().use { output -> input.copyTo(output) }
+          dest.outputStream().use { out ->
+            target.compress(Bitmap.CompressFormat.PNG, 95, out)
           }
+          target.recycle()
           dest.absolutePath
         }.getOrNull()
       if (savedPath != null) {
         appsRepo.setCustomIcon(installedApp, null, savedPath)
+        _statusMessage.value = "Updated custom icon for ${installedApp.displayName}."
+      } else {
+        _statusMessage.value = "Could not process selected icon image."
       }
     }
+  }
+
+  private fun decodeOrientedBitmapFromUri(uri: Uri, maxDim: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    app.contentResolver.openInputStream(uri)?.use { stream ->
+      BitmapFactory.decodeStream(stream, null, bounds)
+    }
+    val rawW = bounds.outWidth
+    val rawH = bounds.outHeight
+    if (rawW <= 0 || rawH <= 0) return null
+
+    var sample = 1
+    while ((rawW / sample) > maxDim * 2 || (rawH / sample) > maxDim * 2) {
+      sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val bmp =
+      app.contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, opts)
+      } ?: return null
+
+    val rotationDegrees =
+      runCatching {
+        app.contentResolver.openInputStream(uri)?.use { stream ->
+          val exif = ExifInterface(stream)
+          when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+          }
+        } ?: 0f
+      }.getOrDefault(0f)
+
+    if (rotationDegrees == 0f) return bmp
+    val matrix = Matrix().apply { postRotate(rotationDegrees) }
+    val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+    if (rotated != bmp) bmp.recycle()
+    return rotated
   }
 
   fun saveCustomAppIconFromUrl(installedApp: InstalledApp, rawUrl: String) {
@@ -997,11 +1198,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     stackGroupId: String? = null,
     page: Int = 0,
     showOnHome: Boolean = true,
+    placementArea: WidgetPlacementArea =
+      if (showOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET,
   ) {
     viewModelScope.launch {
+      val targetArea = placementArea
       var targetGroup = stackGroupId
-      if (showOnHome && targetGroup == null) {
-        val currentHome = uiState.value.placedWidgets.filter { it.showOnHome }
+      if (targetArea == WidgetPlacementArea.HOME_SCREEN && targetGroup == null) {
+        val currentHome = uiState.value.homeWidgets
         if (currentHome.isNotEmpty()) {
           val existingGroup = currentHome.firstNotNullOfOrNull { it.stackGroupId } ?: "home_slot_1"
           currentHome.filter { it.stackGroupId.isNullOrBlank() }.forEachIndexed { idx, w ->
@@ -1014,14 +1218,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         type = type,
         stackGroupId = targetGroup,
         page = page,
-        showOnHome = showOnHome,
+        showOnHome = targetArea == WidgetPlacementArea.HOME_SCREEN,
+        placementArea = targetArea,
       )
       _statusMessage.value =
         when {
-          targetGroup != null && showOnHome -> "${type.displayName} added to swipable wallpaper widget."
-          targetGroup != null -> "${type.displayName} added to widget stack."
-          showOnHome -> "${type.displayName} placed on Wallpaper (pin another to swipe between them)."
-          else -> "${type.displayName} added to Left Vertical Feed."
+          targetGroup != null && targetArea == WidgetPlacementArea.HOME_SCREEN ->
+            "${type.displayName} added to swipable main-screen widget."
+          targetGroup != null -> "${type.displayName} added to Widget Closet stack."
+          targetArea == WidgetPlacementArea.HOME_SCREEN ->
+            "${type.displayName} placed on Main Screen (independent of Widget Closet)."
+          else -> "${type.displayName} added to Widget Closet (independent of Main Screen)."
+        }
+    }
+  }
+
+  fun copyWidgetToArea(widget: PlacedWidget, targetArea: WidgetPlacementArea) {
+    viewModelScope.launch {
+      val ok = widgetHost.duplicateWidgetToArea(widget, targetArea)
+      _statusMessage.value =
+        if (ok) {
+          "Copied ${widget.label} to ${targetArea.displayName}."
+        } else {
+          "Could not copy system widget automatically — add it directly inside ${targetArea.displayName}."
         }
     }
   }
@@ -1054,7 +1273,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         type = type,
         stackGroupId = groupId,
         page = target.page,
-        showOnHome = true,
+        showOnHome = target.placementArea == WidgetPlacementArea.HOME_SCREEN,
+        placementArea = target.placementArea,
       )
       _statusMessage.value = "${type.displayName} paired — swipe widget left or right to switch."
     }
@@ -1066,11 +1286,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     stackGroupId: String? = null,
     page: Int = 0,
     showOnHome: Boolean = false,
+    placementArea: WidgetPlacementArea =
+      if (showOnHome) WidgetPlacementArea.HOME_SCREEN else WidgetPlacementArea.WIDGET_CLOSET,
   ) {
     viewModelScope.launch {
+      val targetArea = placementArea
       var targetGroup = stackGroupId
-      if (showOnHome && targetGroup == null) {
-        val currentHome = uiState.value.placedWidgets.filter { it.showOnHome }
+      if (targetArea == WidgetPlacementArea.HOME_SCREEN && targetGroup == null) {
+        val currentHome = uiState.value.homeWidgets
         if (currentHome.isNotEmpty()) {
           val existingGroup = currentHome.firstNotNullOfOrNull { it.stackGroupId } ?: "home_slot_1"
           currentHome.filter { it.stackGroupId.isNullOrBlank() }.forEachIndexed { idx, w ->
@@ -1084,35 +1307,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         info = info,
         stackGroupId = targetGroup,
         page = page,
-        showOnHome = showOnHome,
+        showOnHome = targetArea == WidgetPlacementArea.HOME_SCREEN,
+        placementArea = targetArea,
       )
       _statusMessage.value =
         when {
-          targetGroup != null && showOnHome -> "Widget paired into swipable wallpaper slot."
-          targetGroup != null -> "Widget paired into swipable slot."
-          showOnHome -> "Widget added to Wallpaper."
-          else -> "Widget added to Left Feed."
+          targetGroup != null && targetArea == WidgetPlacementArea.HOME_SCREEN ->
+            "Widget paired into swipable main-screen slot."
+          targetGroup != null -> "Widget paired into Widget Closet slot."
+          targetArea == WidgetPlacementArea.HOME_SCREEN -> "Widget added to Main Screen."
+          else -> "Widget added to Widget Closet."
         }
     }
   }
 
   fun updatePlacedWidget(widget: PlacedWidget) {
     viewModelScope.launch {
-      val previous = uiState.value.placedWidgets.firstOrNull { it.id == widget.id }
-      val promotedToHome = previous != null && !previous.showOnHome && widget.showOnHome && widget.stackGroupId.isNullOrBlank()
-      if (promotedToHome) {
-        val currentHome = uiState.value.placedWidgets.filter { it.showOnHome && it.id != widget.id }
-        if (currentHome.isNotEmpty()) {
-          val existingGroup = currentHome.firstNotNullOfOrNull { it.stackGroupId } ?: "home_slot_1"
-          currentHome.filter { it.stackGroupId.isNullOrBlank() }.forEachIndexed { idx, w ->
-            widgetHost.updateWidgetLayout(w.copy(stackGroupId = existingGroup, stackOrder = idx))
-          }
-          val nextOrder = (currentHome.maxOfOrNull { it.stackOrder } ?: -1) + 1
-          widgetHost.updateWidgetLayout(widget.copy(stackGroupId = existingGroup, stackOrder = nextOrder))
-          _statusMessage.value = "Pinned to swipable wallpaper slot — swipe widget left/right."
-          return@launch
-        }
-      }
       widgetHost.updateWidgetLayout(widget)
     }
   }

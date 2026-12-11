@@ -14,11 +14,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
           cache: gradle
 
       - name: Grant execute permission for gradlew
@@ -27,7 +27,7 @@ jobs:
       - name: Run JVM and Robolectric tests
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest | tee unit-test-build.log || true
+          ./gradlew :app:testDebugUnitTest | tee unit-test-build.log
 
       - name: Ensure debug keystore exists
         run: |
@@ -59,7 +59,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rapidslauncher-build-logs
+          name: lawncher-build-logs
           path: |
             unit-test-build.log
             assemble-debug.log
@@ -69,7 +69,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: LAWNCHERRY-DEBUG-APK
+          name: LAWNCHER-DEBUG-APK
           path: |
             **/*.apk
           if-no-files-found: error
