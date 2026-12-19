@@ -121,6 +121,7 @@ fun UiSurfacesStudioScreen(
         WallpaperCanvas(
           wallpaper = state.settings.wallpaper,
           clock = state.settings.clock,
+          clockTemporarilyHidden = false,
           pauseAnimations = true,
         ) {
           HomeClockView(
