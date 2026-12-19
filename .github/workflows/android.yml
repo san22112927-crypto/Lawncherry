@@ -71,5 +71,5 @@ jobs:
         with:
           name: LAWNCHER-DEBUG-APK
           path: |
-            **/*.apk
+            app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

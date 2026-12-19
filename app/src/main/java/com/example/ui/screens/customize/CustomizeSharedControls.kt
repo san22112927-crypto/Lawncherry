@@ -31,7 +31,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.FontCategory
 import com.example.model.LauncherFont
+import com.example.model.LawncherDesignMode
 import com.example.model.toComposeColor
+import com.example.ui.components.LcCard
+import com.example.ui.components.LcTone
+import com.example.ui.theme.AccentSwitch
+import com.example.ui.theme.GlassSurface
+import com.example.ui.theme.LocalLawncher
+import com.example.ui.theme.LocalLawncherDesignMode
+import com.example.ui.theme.lawncher
 import com.example.ui.theme.toFontFamily
 import kotlin.math.roundToInt
 
@@ -139,17 +147,30 @@ fun StudioCard(
       }
     }
 
-    Surface(
-      shape = RoundedCornerShape(24.dp),
-      color = MaterialTheme.colorScheme.surfaceContainer,
-      tonalElevation = 1.dp,
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        content = content,
-      )
+    val mode = LocalLawncherDesignMode.current
+    if (mode == LawncherDesignMode.ALTERNATIVE) {
+      LcCard(
+        modifier = Modifier.fillMaxWidth(),
+        tone = LcTone.Surface,
+        contentPadding = 18.dp,
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+          content = content,
+        )
+      }
+    } else {
+      GlassSurface(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+          content = content,
+        )
+      }
     }
   }
 }
@@ -181,7 +202,25 @@ fun LabeledSwitchRow(
         )
       }
     }
-    Switch(checked = checked, onCheckedChange = onCheckedChange)
+    val mode = LocalLawncherDesignMode.current
+    if (mode == LawncherDesignMode.ALTERNATIVE) {
+      val lc = MaterialTheme.lawncher
+      Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        colors =
+          SwitchDefaults.colors(
+            checkedThumbColor = lc.inkOnAccent,
+            checkedTrackColor = lc.lime,
+            checkedBorderColor = lc.lime,
+            uncheckedThumbColor = lc.muted,
+            uncheckedTrackColor = lc.cardHigh,
+            uncheckedBorderColor = lc.hairline,
+          ),
+      )
+    } else {
+      AccentSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
   }
 }
 
@@ -200,14 +239,16 @@ fun LabeledSliderRow(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+      val isLcBadge = LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE
+      val lcBadge = MaterialTheme.lawncher
       Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
+        color = if (isLcBadge) lcBadge.lime.copy(alpha = 0.18f) else LocalLawncher.current.accent.copy(alpha = 0.18f),
       ) {
         Text(
           text = valueDisplay,
           style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onPrimaryContainer,
+          color = if (isLcBadge) lcBadge.lime else MaterialTheme.colorScheme.primary,
           modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
         )
       }
@@ -235,11 +276,28 @@ fun <T> ChipSelectorRow(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       items(options) { option ->
+        val mode = LocalLawncherDesignMode.current
+        val lc = MaterialTheme.lawncher
+        val chipColors =
+          if (mode == LawncherDesignMode.ALTERNATIVE) {
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = lc.lime,
+              selectedLabelColor = lc.inkOnAccent,
+              containerColor = lc.cardHigh,
+              labelColor = lc.ink,
+            )
+          } else {
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = LocalLawncher.current.accent.copy(alpha = 0.22f),
+              selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+            )
+          }
         FilterChip(
           selected = option == selected,
           onClick = { onSelect(option) },
           label = { Text(labelProvider(option)) },
           shape = CircleShape,
+          colors = chipColors,
         )
       }
     }
@@ -285,6 +343,9 @@ fun FontSelectorRow(
       if (selected in core) core else listOf(selected) + core
     }
 
+  val isLcFont = LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE
+  val lcFont = MaterialTheme.lawncher
+
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -305,6 +366,12 @@ fun FontSelectorRow(
       FilledTonalButton(
         onClick = { showFontBrowser = true },
         shape = CircleShape,
+        colors =
+          if (isLcFont) {
+            ButtonDefaults.filledTonalButtonColors(containerColor = lcFont.cardHigh, contentColor = lcFont.lime)
+          } else {
+            ButtonDefaults.filledTonalButtonColors()
+          },
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
         modifier = Modifier.height(36.dp),
       ) {
@@ -324,6 +391,20 @@ fun FontSelectorRow(
           onClick = { onSelect(font) },
           label = { Text(font.displayName, fontFamily = font.toFontFamily()) },
           shape = CircleShape,
+          colors =
+            if (isLcFont) {
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = lcFont.lime,
+                selectedLabelColor = lcFont.inkOnAccent,
+                containerColor = lcFont.cardHigh,
+                labelColor = lcFont.ink,
+              )
+            } else {
+              FilterChipDefaults.filterChipColors(
+                selectedContainerColor = LocalLawncher.current.accent.copy(alpha = 0.22f),
+                selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+              )
+            },
         )
       }
     }
@@ -467,6 +548,8 @@ fun ColorSwatchRow(
         val isSelected = argb == selectedArgb
         val color = argb.toComposeColor()
         val isDark = color.luminance() < 0.35f
+        val isLcSwatch = LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE
+        val activeRing = if (isLcSwatch) MaterialTheme.lawncher.lime else LocalLawncher.current.accent
         Box(
           modifier =
             Modifier.size(38.dp)
@@ -474,7 +557,7 @@ fun ColorSwatchRow(
               .background(color)
               .border(
                 width = if (isSelected) 2.5.dp else 1.dp,
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                color = if (isSelected) activeRing else MaterialTheme.colorScheme.outline,
                 shape = CircleShape,
               )
               .clickable { onSelect(argb) },

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -128,6 +129,17 @@ class InstalledAppsRepository(
    * Synchronous in-memory lookup so LazyColumn app rows render icons at 60 FPS with zero coroutine churn.
    */
   fun getCachedIcon(app: InstalledApp, globalPackPkg: String? = null): ImageBitmap? {
+    val customUri = app.customIconUri
+    if (!customUri.isNullOrBlank() && customUri.startsWith("/")) {
+      val uriCacheKey = "custom_uri_${app.key}_$customUri"
+      iconCache.get(uriCacheKey)?.let { return it }
+      runCatching {
+        BitmapFactory.decodeFile(customUri)?.asImageBitmap()
+      }.getOrNull()?.let { bmp ->
+        iconCache.put(uriCacheKey, bmp)
+        return bmp
+      }
+    }
     val customKey = app.customIconKey
     if (customKey != null && customKey.startsWith("pack:")) {
       val packSpec = customKey.removePrefix("pack:")
@@ -449,8 +461,21 @@ class InstalledAppsRepository(
   }
 
   suspend fun setCustomIcon(app: InstalledApp, iconKey: String?, iconUri: String?) {
+    val oldUri = app.customIconUri
     updateCustomization(app) { it.copy(customIconKey = iconKey, customIconUri = iconUri) }
     iconCache.remove(app.key)
+    if (!oldUri.isNullOrBlank()) {
+      iconCache.remove("custom_uri_${app.key}_$oldUri")
+    }
+    if (!iconUri.isNullOrBlank() && iconUri.startsWith("/")) {
+      withContext(Dispatchers.IO) {
+        runCatching { BitmapFactory.decodeFile(iconUri)?.asImageBitmap() }.getOrNull()
+      }?.let { bmp ->
+        iconCache.put("custom_uri_${app.key}_$iconUri", bmp)
+      }
+    } else if (iconUri == null && !oldUri.isNullOrBlank() && oldUri.startsWith(context.filesDir.absolutePath)) {
+      withContext(Dispatchers.IO) { runCatching { File(oldUri).delete() } }
+    }
     loadIconSync(app.packageName, app.activityName)?.let { bmp -> iconCache.put(app.key, bmp) }
     _iconCacheVersion.value = _iconCacheVersion.value + 1
   }

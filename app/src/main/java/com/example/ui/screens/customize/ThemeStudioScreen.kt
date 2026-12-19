@@ -69,24 +69,12 @@ fun ThemeStudioScreen(
 
   var showSaveDialog by remember { mutableStateOf(false) }
   var editingTheme by remember { mutableStateOf<ModularTheme?>(null) }
-  var showImportDialog by remember { mutableStateOf(false) }
   var exportedJsonPreview by remember { mutableStateOf<ModularTheme?>(null) }
   var preserveUserSetup by remember { mutableStateOf(true) }
   val initialSettingsSnapshot = remember { state.settings }
   var hasPendingRevert by remember { mutableStateOf(false) }
   var previewW by remember { mutableIntStateOf(300) }
   var previewH by remember { mutableIntStateOf(210) }
-
-  val themeFileLauncher =
-    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-      if (uri != null) {
-        runCatching {
-          context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        viewModel.importThemeFromDocumentUri(uri)
-        showImportDialog = false
-      }
-    }
 
   val collections =
     remember(state.themes) {
@@ -105,12 +93,6 @@ fun ThemeStudioScreen(
     onBack = onBack,
     scrollable = false,
     actions = {
-      IconButton(
-        onClick = { showImportDialog = true },
-        modifier = Modifier.testTag("theme_upload_btn"),
-      ) {
-        Icon(Icons.Rounded.FileUpload, contentDescription = "Upload or import theme JSON")
-      }
       IconButton(onClick = { showSaveDialog = true }) {
         Icon(Icons.Rounded.Save, contentDescription = "Save current setup as theme")
       }
@@ -229,27 +211,6 @@ fun ThemeStudioScreen(
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-              FilledTonalButton(
-                onClick = { themeFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                shape = CircleShape,
-                modifier = Modifier.weight(1f).testTag("upload_theme_file_btn"),
-              ) {
-                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Upload .json", fontSize = 12.sp)
-              }
-              OutlinedButton(
-                onClick = { showImportDialog = true },
-                shape = CircleShape,
-                modifier = Modifier.weight(1f).testTag("import_theme_url_btn"),
-              ) {
-                Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Paste / URL", fontSize = 12.sp)
-              }
-            }
-
             Row(
               modifier =
                 Modifier.fillMaxWidth()
@@ -498,70 +459,6 @@ fun ThemeStudioScreen(
       dismissButton = {
         TextButton(onClick = { showSaveDialog = false; editingTheme = null }) { Text("Cancel") }
       },
-    )
-  }
-
-  if (showImportDialog) {
-    var jsonInput by remember { mutableStateOf("") }
-    var urlInput by remember { mutableStateOf("") }
-    AlertDialog(
-      onDismissRequest = { showImportDialog = false },
-      title = { Text("Upload or Import Theme") },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          FilledTonalButton(
-            onClick = { themeFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Choose Theme .json File")
-          }
-          OutlinedTextField(
-            value = urlInput,
-            onValueChange = { urlInput = it },
-            label = { Text("Or fetch HTTPS Theme JSON URL") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-          )
-          if (urlInput.isNotBlank()) {
-            Button(
-              onClick = {
-                viewModel.importThemeFromUrl(urlInput)
-                showImportDialog = false
-              },
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Text("Download & Apply URL")
-            }
-          }
-          OutlinedTextField(
-            value = jsonInput,
-            onValueChange = { jsonInput = it },
-            label = { Text("Or paste LAWNCHER theme JSON") },
-            minLines = 4,
-            maxLines = 7,
-            modifier = Modifier.fillMaxWidth(),
-          )
-        }
-      },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            scope.launch {
-              val imported = viewModel.settingsRepo.importThemeJson(jsonInput)
-              if (imported != null) {
-                viewModel.settingsRepo.applyTheme(imported)
-                showImportDialog = false
-                viewModel.showStatus("Imported & applied ${imported.name}")
-              } else {
-                viewModel.showStatus("Invalid theme JSON format.")
-              }
-            }
-          }
-        ) { Text("Import JSON") }
-      },
-      dismissButton = { TextButton(onClick = { showImportDialog = false }) { Text("Cancel") } },
     )
   }
 

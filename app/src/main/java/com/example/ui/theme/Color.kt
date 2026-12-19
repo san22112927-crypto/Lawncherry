@@ -2,13 +2,13 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val ObsidianNight = Color(0xFF0A0B0F)
-val SlateSurface = Color(0xFF13161D)
-val SlateSurfaceHigh = Color(0xFF1C2029)
+val ObsidianNight = Color(0xFF0E0F11)
+val SlateSurface = Color(0xFF18191C)
+val SlateSurfaceHigh = Color(0xFF232428)
 val GlacialCyan = Color(0xFFA8C7FA)
 val GlacialCyanMuted = Color(0xFFD3E3FD)
 val MistInk = Color(0xFFF3F4F6)
-val MutedSlate = Color(0xFFAAB1BF)
+val MutedSlate = Color(0xFFA6A8AE)
 val WarmAmber = Color(0xFFFBBF24)
 val AlpineMint = Color(0xFF34D399)
 val CoralAlert = Color(0xFFFB7185)

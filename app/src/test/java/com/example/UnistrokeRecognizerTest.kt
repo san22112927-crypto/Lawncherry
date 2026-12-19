@@ -3,6 +3,7 @@ package com.example
 import com.example.gesture.GesturePoint
 import com.example.gesture.UnistrokeRecognizer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,5 +57,17 @@ class UnistrokeRecognizerTest {
   fun pinHashingIsDeterministicAndUnique() {
     assertEquals(UnistrokeRecognizer.hashPin("4829"), UnistrokeRecognizer.hashPin("4829"))
     assertNotEquals(UnistrokeRecognizer.hashPin("4829"), UnistrokeRecognizer.hashPin("1234"))
+  }
+
+  @Test
+  fun securePinHash_isSaltedVerifiableAndLegacyCompatible() {
+    val a = UnistrokeRecognizer.hashPinSecure("4829")
+    val b = UnistrokeRecognizer.hashPinSecure("4829")
+    assertNotEquals("per-hash random salt must differ", a, b)
+    assertTrue(UnistrokeRecognizer.verifyPin("4829", a))
+    assertFalse(UnistrokeRecognizer.verifyPin("1234", a))
+    assertTrue(UnistrokeRecognizer.verifyPin("4829", UnistrokeRecognizer.hashPin("4829")))
+    assertFalse(UnistrokeRecognizer.verifyPin("0000", UnistrokeRecognizer.hashPin("4829")))
+    assertFalse(UnistrokeRecognizer.verifyPin("4829", "v2\$garbage"))
   }
 }

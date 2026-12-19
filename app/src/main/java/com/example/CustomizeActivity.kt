@@ -117,6 +117,7 @@ class CustomizeActivity : FragmentActivity() {
         darkTheme = !isLightTheme,
         dynamicColor = false,
         accentArgb = activeAccentArgb,
+        designMode = state.settings.general.designMode,
       ) {
         BackHandler(enabled = true, onBack = handleBack)
         if (!state.settingsLoaded) {

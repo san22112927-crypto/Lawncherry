@@ -52,8 +52,12 @@ import com.example.model.FloatingButtonSettings
 import com.example.model.FloatingGestureBinding
 import com.example.model.FloatingGestureSlot
 import com.example.model.InstalledApp
+import com.example.model.LawncherDesignMode
 import com.example.model.VisualEffectStyle
 import com.example.model.toComposeColor
+import com.example.ui.theme.LocalLawncher
+import com.example.ui.theme.LocalLawncherDesignMode
+import com.example.ui.theme.lawncher
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -79,6 +83,9 @@ fun FloatingShortcutButton(
   val layoutDirection = LocalLayoutDirection.current
   val haptics = LocalHapticFeedback.current
   val scope = rememberCoroutineScope()
+  val isLc = LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE
+  val lc = MaterialTheme.lawncher
+  val glassTokens = LocalLawncher.current
 
   val sizeDp = settings.sizeDp.coerceIn(48f, 88f).dp
   val sizePx = with(density) { sizeDp.toPx() }
@@ -165,13 +172,13 @@ fun FloatingShortcutButton(
       Box(
         modifier =
           Modifier.clip(CircleShape)
-            .background(Color(0xEB0B0C0E))
-            .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+            .background(if (isLc) lc.cardHigh else Color(0xEB0E1015))
+            .border(1.dp, if (isLc) lc.lime.copy(alpha = 0.55f) else glassTokens.hairline, CircleShape)
             .padding(horizontal = 12.dp, vertical = 6.dp)
       ) {
         Text(
           text = "$arrow $actionText",
-          color = Color(0xFFFAFAFA),
+          color = if (isLc) lc.ink else Color(0xFFFAFAFA),
           fontSize = 12.sp,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
@@ -202,9 +209,9 @@ fun FloatingShortcutButton(
           .background(baseColor)
           .then(
             when (settings.effect) {
-              VisualEffectStyle.RING -> Modifier.border(1.5.dp, Color.White.copy(alpha = 0.65f), buttonShape)
-              VisualEffectStyle.GLOW -> Modifier.border(1.5.dp, Color.White.copy(alpha = 0.35f), buttonShape)
-              VisualEffectStyle.FROST -> Modifier.border(1.dp, Color.White.copy(alpha = 0.24f), buttonShape)
+              VisualEffectStyle.RING -> Modifier.border(1.5.dp, if (isLc) lc.lime.copy(alpha = 0.85f) else glassTokens.accent.copy(alpha = 0.72f), buttonShape)
+              VisualEffectStyle.GLOW -> Modifier.border(1.5.dp, if (isLc) lc.lime.copy(alpha = 0.48f) else glassTokens.hairline, buttonShape)
+              VisualEffectStyle.FROST -> Modifier.border(1.dp, if (isLc) lc.hairline else glassTokens.hairline, buttonShape)
               VisualEffectStyle.NONE -> Modifier
             }
           )

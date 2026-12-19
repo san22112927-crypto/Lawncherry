@@ -42,6 +42,10 @@ import androidx.fragment.app.FragmentActivity
 import com.example.model.*
 import com.example.security.UsageBreakerManager
 import com.example.ui.components.*
+import com.example.ui.theme.LcShapes
+import com.example.ui.theme.LocalLawncherDesignMode
+import com.example.ui.theme.glass
+import com.example.ui.theme.lawncher
 import com.example.viewmodel.CustomizeSectionId
 import com.example.viewmodel.LauncherRoute
 import com.example.viewmodel.LauncherUiState
@@ -146,27 +150,15 @@ fun HomeScreen(
   var scrubRequestSeq by remember { mutableIntStateOf(0) }
   var activeListLetter by remember { mutableStateOf<String?>(null) }
 
-  val edgeTriggerWidthPx = with(density) { 80.dp.toPx() }
-  val inwardSwipeThresholdPx = with(density) { 32.dp.toPx() }
-  val flingVelocityThresholdPx = with(density) { 420.dp.toPx() }
-
-  var leftClosetArmed by remember { mutableStateOf(false) }
-  LaunchedEffect(leftClosetArmed) {
-    if (leftClosetArmed) {
-      delay(3500L)
-      leftClosetArmed = false
-    }
-  }
-  LaunchedEffect(state.isFoldersDrawerOpen, state.isAppListOpen) {
-    if (state.isFoldersDrawerOpen || state.isAppListOpen) {
-      leftClosetArmed = false
-    }
-  }
+  val swipeThresholdPx = with(density) { 40.dp.toPx() }
+  val flingVelocityThresholdPx = with(density) { 450.dp.toPx() }
+  val armWindowMs = 1000L
 
   val currentIsAppListOpen by rememberUpdatedState(state.isAppListOpen)
   val currentIsFoldersDrawerOpen by rememberUpdatedState(state.isFoldersDrawerOpen)
+  val currentHomeArrangeMode by rememberUpdatedState(state.homeArrangeMode)
   val currentHomeWidgets by rememberUpdatedState(state.homeWidgets)
-  val currentLeftClosetArmed by rememberUpdatedState(leftClosetArmed)
+  val currentFloatingButton by rememberUpdatedState(state.settings.floatingButton)
   val currentContainerWidthPx by rememberUpdatedState(containerWidthPx)
   val currentContainerHeightPx by rememberUpdatedState(containerHeightPx)
 
@@ -201,75 +193,124 @@ fun HomeScreen(
           containerWidthPx = it.width
           containerHeightPx = it.height
         }
-        .pointerInput(edgeTriggerWidthPx, inwardSwipeThresholdPx, flingVelocityThresholdPx) {
+        .pointerInput(swipeThresholdPx, flingVelocityThresholdPx, armWindowMs) {
           val velocityTracker = VelocityTracker()
           val marginPx = with(density) { 10.dp.toPx() }
           val topMinPx = with(density) { 48.dp.toPx() }
           val bottomPadPx = with(density) { 24.dp.toPx() }
+          val tapSlopPx = viewConfiguration.touchSlop.coerceAtLeast(with(density) { 16.dp.toPx() })
+          var lastArmTapUptimeMs = -armWindowMs - 1L
+
           awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
             val cw = currentContainerWidthPx
             val ch = currentContainerHeightPx
-            if (currentIsAppListOpen || currentIsFoldersDrawerOpen || cw <= 0 || ch <= 0) {
+            if (currentIsAppListOpen || currentIsFoldersDrawerOpen || currentHomeArrangeMode || cw <= 0 || ch <= 0) {
+              lastArmTapUptimeMs = -armWindowMs - 1L
               return@awaitEachGesture
             }
+
+            // Ignore gestures starting inside placed Home widgets (matches WidgetLayer top-left coords)
             val touchedInsideHomeWidget =
               currentHomeWidgets.any { w ->
-                val wPx = (w.widthFraction.coerceIn(0.32f, 0.94f) * cw)
-                val hPx = with(density) { w.heightDp.coerceIn(78f, 340f).dp.toPx() }
-                val maxLeft = (cw - wPx - marginPx).coerceAtLeast(marginPx)
-                val maxTop = (ch - hPx - bottomPadPx).coerceAtLeast(topMinPx)
-                val xPx = (w.xFraction * cw - wPx / 2f).coerceIn(marginPx, maxLeft)
-                val yPx = (w.yFraction * ch - hPx / 2f).coerceIn(topMinPx, maxTop)
-                down.position.x in xPx..(xPx + wPx) && down.position.y in yPx..(yPx + hPx)
+                val wFrac = w.widthFraction.coerceIn(0.28f, 0.96f)
+                val wPx = wFrac * cw
+                val hPx = with(density) {
+                  if (w.widgetShape == WidgetShape.CIRCLE) minOf(wPx, w.heightDp.coerceIn(84f, 340f).dp.toPx())
+                  else w.heightDp.coerceIn(68f, 400f).dp.toPx()
+                }
+                val effWPx = if (w.widgetShape == WidgetShape.CIRCLE) hPx else wPx
+                val maxXFrac = (1f - (effWPx / cw).coerceIn(0.15f, 0.96f)).coerceAtLeast(0.02f)
+                val xPx = w.xFraction.coerceIn(0f, maxXFrac) * cw
+                val yPx = w.yFraction.coerceIn(0.06f, 0.82f) * ch
+                down.position.x in xPx..(xPx + effWPx) && down.position.y in yPx..(yPx + hPx)
               }
-            if (touchedInsideHomeWidget) return@awaitEachGesture
+            if (touchedInsideHomeWidget) {
+              lastArmTapUptimeMs = -armWindowMs - 1L
+              return@awaitEachGesture
+            }
 
-            val startOnRightSide = down.position.x >= (cw - edgeTriggerWidthPx)
-            val startOnLeftSide = down.position.x <= edgeTriggerWidthPx
+            // Ignore gestures starting on the Floating Quick Access button
+            val fb = currentFloatingButton
+            if (fb.enabled && down.isConsumed) {
+              lastArmTapUptimeMs = -armWindowMs - 1L
+              return@awaitEachGesture
+            }
+
+            val isArmed = (down.uptimeMillis - lastArmTapUptimeMs) in 0L..armWindowMs
             velocityTracker.resetTracking()
             velocityTracker.addPosition(down.uptimeMillis, down.position)
             var totalDx = 0f
             var totalDy = 0f
+            var movedPastSlop = false
+            var consumedByChild = down.isConsumed
+            var lastUpUptimeMs = down.uptimeMillis
+            var triggered = false
+
             while (true) {
               val event = awaitPointerEvent(PointerEventPass.Final)
               val change = event.changes.firstOrNull { it.id == down.id } ?: break
               velocityTracker.addPosition(change.uptimeMillis, change.position)
+              lastUpUptimeMs = change.uptimeMillis
+              val dx = change.position.x - change.previousPosition.x
+              val dy = change.position.y - change.previousPosition.y
+              if (change.isConsumed && (dx != 0f || dy != 0f || !change.pressed)) {
+                consumedByChild = true
+              }
+              totalDx += dx
+              totalDy += dy
+              if (abs(totalDx) > tapSlopPx || abs(totalDy) > tapSlopPx) {
+                movedPastSlop = true
+              }
+
               if (!change.pressed) {
-                val vx = velocityTracker.calculateVelocity().x
-                if (abs(totalDx) > abs(totalDy)) {
-                  if (totalDx < -18f && vx <= -flingVelocityThresholdPx) {
+                if (isArmed && !consumedByChild && movedPastSlop) {
+                  val vel = velocityTracker.calculateVelocity()
+                  if (abs(totalDx) > abs(totalDy) * 1.15f && totalDx < -18f && vel.x <= -flingVelocityThresholdPx) {
+                    lastArmTapUptimeMs = -armWindowMs - 1L
                     viewModel.openAppList()
-                  } else if (currentLeftClosetArmed && totalDx > 18f && vx >= flingVelocityThresholdPx) {
-                    leftClosetArmed = false
+                    triggered = true
+                  } else if (abs(totalDy) > abs(totalDx) * 1.15f && totalDy < -18f && vel.y <= -flingVelocityThresholdPx) {
+                    lastArmTapUptimeMs = -armWindowMs - 1L
                     viewModel.openFoldersDrawer()
+                    triggered = true
                   }
                 }
                 break
               }
-              val dx = change.position.x - change.previousPosition.x
-              val dy = change.position.y - change.previousPosition.y
-              if (change.isConsumed && (dx != 0f || dy != 0f)) break
-              totalDx += dx
-              totalDy += dy
-              if (abs(totalDx) > abs(totalDy) * 1.15f) {
-                // Right wing: direct edge swipe (NO preliminary tap required)
-                if (startOnRightSide && totalDx < -inwardSwipeThresholdPx) {
+
+              if (consumedByChild) {
+                lastArmTapUptimeMs = -armWindowMs - 1L
+                break
+              }
+
+              if (isArmed && movedPastSlop) {
+                // Swipe left -> App Drawer wing
+                if (totalDx < -swipeThresholdPx && abs(totalDx) > abs(totalDy) * 1.25f) {
                   change.consume()
+                  lastArmTapUptimeMs = -armWindowMs - 1L
                   viewModel.openAppList()
-                  break
-                } else if (totalDx < -(inwardSwipeThresholdPx * 1.5f)) {
-                  change.consume()
-                  viewModel.openAppList()
+                  triggered = true
                   break
                 }
-                // Left wing: requires tapping the left handle first to arm, then swiping right
-                if (currentLeftClosetArmed && (startOnLeftSide && totalDx > inwardSwipeThresholdPx || totalDx > inwardSwipeThresholdPx * 1.35f)) {
+                // Swipe up -> Widget Closet (left-side wing)
+                if (totalDy < -swipeThresholdPx && abs(totalDy) > abs(totalDx) * 1.25f) {
                   change.consume()
-                  leftClosetArmed = false
+                  lastArmTapUptimeMs = -armWindowMs - 1L
                   viewModel.openFoldersDrawer()
+                  triggered = true
                   break
                 }
+              }
+            }
+
+            if (!triggered) {
+              val isShortTap = !movedPastSlop && !consumedByChild && (lastUpUptimeMs - down.uptimeMillis) <= 350L
+              if (isShortTap) {
+                lastArmTapUptimeMs = lastUpUptimeMs
+                viewModel.onWallpaperTapped()
+              } else {
+                lastArmTapUptimeMs = -armWindowMs - 1L
               }
             }
           }
@@ -298,15 +339,6 @@ fun HomeScreen(
 
     val overlaysVisible = state.isAppListOpen || state.isFoldersDrawerOpen
     if (!overlaysVisible) {
-      // Wallpaper tap only (long-press customize is disabled — customize via Settings in app list)
-      Box(
-        modifier =
-          Modifier.fillMaxSize().pointerInput(state.homeArrangeMode, state.settings.general.wallpaperTapAction) {
-            detectTapGestures(
-              onTap = { if (!state.homeArrangeMode) viewModel.onWallpaperTapped() },
-            )
-          }
-      )
 
       HomeSurfaceStage(
         surface = state.settings.uiSurface,
@@ -400,6 +432,23 @@ fun HomeScreen(
     }
 
     if (!overlaysVisible) {
+      val designMode = LocalLawncherDesignMode.current
+      val topClock = state.settings.clock
+      val topClockInZone = topClock.style != ClockStyle.NONE && topClock.yFraction < 0.18f
+      val chipsVisible =
+        state.settings.general.showHomeStatusChips &&
+          !state.homeArrangeMode &&
+          !(topClockInZone && topClock.alignment == ListAlignment.CENTER)
+      if (chipsVisible) {
+        val chipsOnStart = topClockInZone && topClock.alignment == ListAlignment.END
+        val alphaOnRight = state.settings.alphabetNav.enabled && state.settings.alphabetNav.position == AlphabetPosition.RIGHT
+        val alphaOnLeft = state.settings.alphabetNav.enabled && state.settings.alphabetNav.position == AlphabetPosition.LEFT
+        HomeStatusChips(
+          modifier =
+            Modifier.align(if (chipsOnStart) Alignment.TopStart else Alignment.TopEnd)
+              .padding(start = if (alphaOnLeft) 40.dp else 0.dp, end = if (alphaOnRight) 40.dp else 0.dp),
+        )
+      }
 
       // 3b. Dismissible "Set as Default Home" banner when not default launcher
       AnimatedVisibility(
@@ -419,9 +468,17 @@ fun HomeScreen(
           modifier =
             Modifier.widthIn(max = 500.dp)
               .fillMaxWidth()
-              .clip(RoundedCornerShape(18.dp))
-              .background(Color(0xE00C0F16))
-              .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+              .then(
+                if (designMode == LawncherDesignMode.ALTERNATIVE) {
+                  Modifier.clip(LcShapes.CardSmall)
+                    .background(MaterialTheme.lawncher.card.copy(alpha = 0.94f))
+                    .border(1.dp, MaterialTheme.lawncher.hairline, LcShapes.CardSmall)
+                } else {
+                  Modifier.clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xD80E0F11))
+                    .glass(raised = true, radius = 20.dp)
+                }
+              )
               .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
               .testTag("default_home_banner"),
         ) {
@@ -476,111 +533,42 @@ fun HomeScreen(
         customImageBitmap = floatingButtonCustomImage,
       )
 
-      // 4b. Dedicated Left-Edge Widget Closet Trigger (tap first to arm, then swipe right)
-      if (!state.homeArrangeMode) {
-        val centerLeftBlocked =
-          remember(state.homeWidgets) {
-            state.homeWidgets.any { it.xFraction < 0.35f && it.yFraction in 0.36f..0.64f }
-          }
-        val handleAlignment = if (centerLeftBlocked) Alignment.TopStart else Alignment.CenterStart
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          modifier =
-            Modifier.align(handleAlignment)
-              .then(if (centerLeftBlocked) Modifier.statusBarsPadding().padding(top = 96.dp) else Modifier),
-        ) {
-          Box(
-            contentAlignment = Alignment.CenterStart,
-            modifier =
-              Modifier.size(width = 48.dp, height = 104.dp)
-                .clickable(
-                  onClickLabel = if (leftClosetArmed) "Swipe right to open Widget Closet" else "Arm Widget Closet swipe",
-                  onClick = { leftClosetArmed = !leftClosetArmed },
-                )
-                .pointerInput(Unit) {
-                  var swipeDx = 0f
-                  detectHorizontalDragGestures(
-                    onDragStart = { swipeDx = 0f },
-                    onHorizontalDrag = { _, dragAmount -> swipeDx += dragAmount },
-                    onDragEnd = {
-                      if (currentLeftClosetArmed && swipeDx > 24f) {
-                        leftClosetArmed = false
-                        viewModel.openFoldersDrawer()
-                      }
-                    },
-                  )
-                }
-                .padding(start = 4.dp)
-                .testTag("left_closet_handle"),
-          ) {
-            Box(
-              modifier =
-                Modifier.width(if (leftClosetArmed) 6.dp else 4.dp)
-                  .height(if (leftClosetArmed) 64.dp else 48.dp)
-                  .clip(CircleShape)
-                  .background(
-                    if (leftClosetArmed) activeAccentColor
-                    else activeAccentColor.copy(alpha = 0.62f)
-                  )
-                  .border(
-                    if (leftClosetArmed) 1.dp else 0.5.dp,
-                    Color.White.copy(alpha = if (leftClosetArmed) 0.85f else 0.35f),
-                    CircleShape,
-                  )
-            )
-          }
-
-          AnimatedVisibility(
-            visible = leftClosetArmed,
-            enter = fadeIn(),
-            exit = fadeOut(),
-          ) {
-            Surface(
-              shape = CircleShape,
-              color = Color(0xE00C1018),
-              modifier =
-                Modifier.border(1.dp, activeAccentColor.copy(alpha = 0.65f), CircleShape)
-                  .testTag("left_closet_swipe_hint"),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              ) {
-                Text(
-                  text = "Swipe →",
-                  color = Color.White,
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.SemiBold,
-                )
-              }
-            }
-          }
-        }
-      }
+      // Tap anywhere on empty screen then swipe left (App Drawer) or up (Widget Closet) within 1 second.
 
       if (viewModel.zenManager.isZenCurrentlyEnforced(state.settings.zenMode)) {
         val rem = viewModel.zenManager.remainingMinutes(state.settings.zenMode)
-        AssistChip(
+        val statusChipsTopEnd = chipsVisible && !(topClockInZone && topClock.alignment == ListAlignment.END)
+        val zenChipTopOffset = if (statusChipsTopEnd) 40.dp else 0.dp
+        LcChip(
+          text = if (rem > 0) "Zen Mode • ${rem}m" else "Zen Mode Active",
+          selected = true,
+          tone = LcTone.Lime,
+          leadingIcon = Icons.Rounded.HourglassTop,
           onClick = { viewModel.navigateTo(LauncherRoute.CustomizeSection(CustomizeSectionId.ZEN_MODE)) },
-          label = { Text(if (rem > 0) "Zen Mode • ${rem}m" else "Zen Mode Active") },
-          leadingIcon = { Icon(Icons.Rounded.HourglassTop, contentDescription = null, modifier = Modifier.size(16.dp)) },
-          modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp),
+          modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 16.dp + zenChipTopOffset, end = 16.dp),
         )
       }
 
       if (state.homeArrangeMode) {
-        Surface(
-          shape = RoundedCornerShape(22.dp),
-          color = Color(0xEC060709),
-          tonalElevation = 4.dp,
-          modifier =
+        val arrangeBarMod =
+          if (designMode == LawncherDesignMode.ALTERNATIVE) {
             Modifier.align(Alignment.BottomCenter)
               .navigationBarsPadding()
               .padding(horizontal = 16.dp, vertical = 16.dp)
-              .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
-              .testTag("home_arrange_bar"),
-        ) {
+              .clip(LcShapes.CardSmall)
+              .background(MaterialTheme.lawncher.card.copy(alpha = 0.96f))
+              .border(1.dp, MaterialTheme.lawncher.hairline, LcShapes.CardSmall)
+              .testTag("home_arrange_bar")
+          } else {
+            Modifier.align(Alignment.BottomCenter)
+              .navigationBarsPadding()
+              .padding(horizontal = 16.dp, vertical = 16.dp)
+              .clip(RoundedCornerShape(22.dp))
+              .background(Color(0xDC0E0F11))
+              .glass(raised = true, radius = 22.dp)
+              .testTag("home_arrange_bar")
+          }
+        Box(modifier = arrangeBarMod) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -601,13 +589,22 @@ fun HomeScreen(
               Spacer(Modifier.width(4.dp))
               Text("Studio")
             }
-            Button(
-              onClick = { viewModel.setHomeArrangeMode(false) },
-              shape = CircleShape,
-              contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-              modifier = Modifier.testTag("home_arrange_done_btn"),
-            ) {
-              Text("Done")
+            if (designMode == LawncherDesignMode.ALTERNATIVE) {
+              LcPillButton(
+                text = "Done",
+                onClick = { viewModel.setHomeArrangeMode(false) },
+                tone = LcTone.Lime,
+                modifier = Modifier.testTag("home_arrange_done_btn"),
+              )
+            } else {
+              Button(
+                onClick = { viewModel.setHomeArrangeMode(false) },
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("home_arrange_done_btn"),
+              ) {
+                Text("Done")
+              }
             }
           }
         }

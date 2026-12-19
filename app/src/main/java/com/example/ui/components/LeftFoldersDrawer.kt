@@ -49,6 +49,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.model.*
+import com.example.ui.theme.EmptySlot
+import com.example.ui.theme.LcShapes
+import com.example.ui.theme.LocalLawncher
+import com.example.ui.theme.LocalLawncherDesignMode
+import com.example.ui.theme.PillCta
+import com.example.ui.theme.lawncher
 import com.example.ui.theme.toFontFamily
 import com.example.widget.RapidsAppWidgetHost
 import kotlin.math.abs
@@ -102,6 +108,11 @@ fun LeftFoldersDrawer(
     val appsByPkg = remember(allApps) { allApps.associateBy { it.packageName } }
     val fontFamily = font.toFontFamily()
     val accentColor = accentColorArgb.toComposeColor()
+    val designMode = LocalLawncherDesignMode.current
+    val isLc = designMode == LawncherDesignMode.ALTERNATIVE
+    val lc = MaterialTheme.lawncher
+    val glassTokens = LocalLawncher.current
+    val activeAccent = if (isLc) lc.lime else accentColor
     val currentOnClose by rememberUpdatedState(onClose)
 
     var rearrangeMode by remember { mutableStateOf(false) }
@@ -173,9 +184,11 @@ fun LeftFoldersDrawer(
       modifier =
         Modifier.fillMaxSize()
           .background(
-            Brush.verticalGradient(
-              listOf(Color(0xEE07090F), Color(0xE00B1019), Color(0xD206080D))
-            )
+            if (isLc) {
+              Brush.verticalGradient(listOf(lc.bg.copy(alpha = 0.96f), lc.card.copy(alpha = 0.94f), lc.bg.copy(alpha = 0.96f)))
+            } else {
+              Brush.verticalGradient(listOf(Color(0xEE07090F), Color(0xE00B1019), Color(0xD206080D)))
+            }
           )
           .pointerInput(closeDragPx, closeFlingPx) {
             val velocityTracker = VelocityTracker()
@@ -250,13 +263,13 @@ fun LeftFoldersDrawer(
               modifier =
                 Modifier.size(40.dp)
                   .clip(CircleShape)
-                  .background(accentColor.copy(alpha = 0.22f))
-                  .border(1.dp, accentColor.copy(alpha = 0.50f), CircleShape),
+                  .background(if (isLc) lc.lime else activeAccent.copy(alpha = 0.22f))
+                  .border(1.dp, if (isLc) lc.lime else activeAccent.copy(alpha = 0.55f), CircleShape),
             ) {
               Icon(
                 imageVector = Icons.Rounded.Tune,
                 contentDescription = "Open LAWNCHER Customize",
-                tint = Color.White,
+                tint = if (isLc) lc.inkOnAccent else Color.White,
                 modifier = Modifier.size(19.dp),
               )
             }
@@ -299,10 +312,10 @@ fun LeftFoldersDrawer(
               showAddDialog = true
             },
             shape = CircleShape,
-            color = accentColor.copy(alpha = 0.20f),
+            color = if (isLc) lc.lime else activeAccent.copy(alpha = 0.20f),
             modifier =
               Modifier.heightIn(min = 48.dp)
-                .border(1.dp, accentColor.copy(alpha = 0.48f), CircleShape)
+                .border(1.dp, if (isLc) lc.lime else activeAccent.copy(alpha = 0.48f), CircleShape)
                 .testTag("left_panel_add_widget_btn"),
           ) {
             Row(
@@ -310,8 +323,8 @@ fun LeftFoldersDrawer(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
               modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-              Icon(Icons.Rounded.Add, contentDescription = "Add widget or cluster", tint = Color.White, modifier = Modifier.size(18.dp))
-              Text("Add", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+              Icon(Icons.Rounded.Add, contentDescription = "Add widget or cluster", tint = if (isLc) lc.inkOnAccent else Color.White, modifier = Modifier.size(18.dp))
+              Text("Add", color = if (isLc) lc.inkOnAccent else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
           }
 
@@ -319,9 +332,10 @@ fun LeftFoldersDrawer(
             Surface(
               onClick = { rearrangeMode = !rearrangeMode },
               shape = CircleShape,
-              color = if (rearrangeMode) accentColor else Color.White.copy(alpha = 0.10f),
+              color = if (rearrangeMode) activeAccent else if (isLc) lc.cardHigh else Color.White.copy(alpha = 0.10f),
               modifier =
                 Modifier.heightIn(min = 48.dp)
+                  .border(1.dp, if (rearrangeMode) activeAccent else if (isLc) lc.hairline else glassTokens.hairline, CircleShape)
                   .testTag("left_panel_rearrange_btn"),
             ) {
               Row(
@@ -347,30 +361,71 @@ fun LeftFoldersDrawer(
         }
 
         if (!hasFeedItems) {
+          val designMode = LocalLawncherDesignMode.current
+          val lc = MaterialTheme.lawncher
           Box(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center,
           ) {
-            Surface(
-              shape = RoundedCornerShape(28.dp),
-              color = Color.Transparent,
-              modifier =
-                Modifier.fillMaxWidth()
-                  .padding(horizontal = 24.dp)
-                  .widthIn(max = 400.dp)
-                  .clip(RoundedCornerShape(28.dp))
-                  .background(
-                    Brush.verticalGradient(
-                      listOf(Color(0xFF151B29).copy(alpha = 0.88f), Color(0xFF0C1019).copy(alpha = 0.94f))
-                    )
+            if (designMode == LawncherDesignMode.ALTERNATIVE) {
+              LcCard(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 400.dp)
+                    .testTag("left_panel_empty_state"),
+                tone = LcTone.Surface,
+                contentPadding = 24.dp,
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  Box(
+                    modifier =
+                      Modifier.size(60.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(lc.lime.copy(alpha = 0.16f))
+                        .border(1.dp, lc.lime.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(Icons.Rounded.Widgets, contentDescription = null, tint = lc.lime, modifier = Modifier.size(28.dp))
+                  }
+                  Text(
+                    text = "App Clusters & Widgets",
+                    fontFamily = fontFamily,
+                    color = lc.ink,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
                   )
-                  .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
-                  .testTag("left_panel_empty_state"),
-            ) {
-              Column(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                  Text(
+                    text = "Place Android AppWidgets or App Clusters in a clean vertical feed. Swipe left anytime to return to your wallpaper.",
+                    color = lc.muted,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                  )
+                  Spacer(Modifier.height(4.dp))
+                  LcPillButton(
+                    text = "Add Widget or Cluster",
+                    onClick = {
+                      addDialogTab = 0
+                      showAddDialog = true
+                    },
+                    tone = LcTone.Lime,
+                    leadingIcon = Icons.Rounded.Add,
+                    modifier = Modifier.fillMaxWidth().testTag("left_panel_empty_add_btn"),
+                  )
+                }
+              }
+            } else {
+              EmptySlot(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 400.dp)
+                    .testTag("left_panel_empty_state"),
               ) {
                 Box(
                   modifier =
@@ -392,24 +447,19 @@ fun LeftFoldersDrawer(
                 )
                 Text(
                   text = "Place Android AppWidgets or App Clusters in a clean vertical feed. Swipe left anytime to return to your wallpaper.",
-                  color = Color(0xFF9CA3AF),
+                  color = Color(0xFFB4B7BD),
                   fontSize = 13.sp,
                   textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(4.dp))
-                Button(
+                PillCta(
+                  label = "Add Widget or Cluster",
+                  icon = Icons.Rounded.Add,
                   onClick = {
                     addDialogTab = 0
                     showAddDialog = true
                   },
-                  shape = CircleShape,
-                  contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
                   modifier = Modifier.testTag("left_panel_empty_add_btn"),
-                ) {
-                  Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(Modifier.width(8.dp))
-                  Text("Add Widget or Cluster")
-                }
+                )
               }
             }
           }
@@ -429,11 +479,10 @@ fun LeftFoldersDrawer(
                   folder.packages.mapNotNull { pkg -> appsByPkg[pkg] }
                 }
               val folderBg =
-                folder.bgColorArgb.toComposeColor().copy(
-                  alpha = (folder.bgAlpha * dashboardSettings.cardAlpha).coerceIn(0.32f, 0.94f)
-                )
-              val folderAccent = folder.accentColorArgb.toComposeColor()
-              val cardShape = RoundedCornerShape(folder.cornerRadiusDp.coerceIn(12f, 32f).dp)
+                if (isLc) lc.card.copy(alpha = (folder.bgAlpha * dashboardSettings.cardAlpha).coerceIn(0.65f, 0.98f))
+                else folder.bgColorArgb.toComposeColor().copy(alpha = (folder.bgAlpha * dashboardSettings.cardAlpha).coerceIn(0.32f, 0.94f))
+              val folderAccent = if (isLc) lc.lime else folder.accentColorArgb.toComposeColor()
+              val cardShape = if (isLc) LcShapes.Card else RoundedCornerShape(folder.cornerRadiusDp.coerceIn(12f, 32f).dp)
               val cols = folder.columns.coerceIn(2, 4)
 
               Surface(
@@ -442,7 +491,7 @@ fun LeftFoldersDrawer(
                 modifier =
                   Modifier.fillMaxWidth()
                     .clip(cardShape)
-                    .border(1.dp, folderAccent.copy(alpha = 0.28f), cardShape)
+                    .border(1.dp, if (isLc) lc.hairline else folderAccent.copy(alpha = 0.28f), cardShape)
                     .testTag("folder_card_${folder.id}"),
               ) {
                 Column(
@@ -596,18 +645,22 @@ fun LeftFoldersDrawer(
                     widthModifier
                       .clip(cardShape)
                       .background(
-                        Brush.verticalGradient(
-                          listOf(
-                            Color(0xFF161C2B).copy(alpha = cardAlpha),
-                            Color(0xFF0C1018).copy(alpha = (cardAlpha + 0.08f).coerceAtMost(0.98f)),
+                        if (isLc) {
+                          Brush.verticalGradient(listOf(lc.card.copy(alpha = cardAlpha.coerceAtLeast(0.75f)), lc.cardHigh.copy(alpha = cardAlpha.coerceAtLeast(0.82f))))
+                        } else {
+                          Brush.verticalGradient(
+                            listOf(
+                              Color(0xFF161C2B).copy(alpha = cardAlpha),
+                              Color(0xFF0C1018).copy(alpha = (cardAlpha + 0.08f).coerceAtMost(0.98f)),
+                            )
                           )
-                        )
+                        }
                       )
                       .then(
                         if (rearrangeMode) {
-                          Modifier.border(1.5.dp, accentColor.copy(alpha = 0.9f), cardShape)
+                          Modifier.border(1.75.dp, activeAccent.copy(alpha = 0.92f), cardShape)
                         } else if (dashboardSettings.showCardBorders) {
-                          Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), cardShape)
+                          Modifier.border(1.dp, if (isLc) lc.hairline else glassTokens.hairline, cardShape)
                         } else {
                           Modifier
                         }
@@ -620,7 +673,7 @@ fun LeftFoldersDrawer(
                       modifier =
                         Modifier.fillMaxWidth()
                           .height(38.dp)
-                          .background(Color.White.copy(alpha = 0.04f))
+                          .background(if (isLc) lc.cardHigh.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.04f))
                           .padding(horizontal = 12.dp),
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.SpaceBetween,
@@ -772,23 +825,35 @@ fun LeftFoldersDrawer(
           FilledTonalButton(
             onClick = onOpenWidgetsStudio,
             shape = CircleShape,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            modifier = Modifier.height(38.dp),
+            colors =
+              if (isLc) {
+                ButtonDefaults.filledTonalButtonColors(containerColor = lc.cardHigh, contentColor = lc.ink)
+              } else {
+                ButtonDefaults.filledTonalButtonColors()
+              },
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
           ) {
-            Icon(Icons.Rounded.Widgets, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.Widgets, contentDescription = null, modifier = Modifier.size(16.dp), tint = if (isLc) lc.lime else LocalContentColor.current)
             Spacer(Modifier.width(6.dp))
-            Text("Widget Studio", fontSize = 12.sp)
+            Text("Widget Studio", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
           }
           Spacer(Modifier.width(10.dp))
           FilledTonalButton(
             onClick = onOpenFoldersStudio,
             shape = CircleShape,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            modifier = Modifier.height(38.dp),
+            colors =
+              if (isLc) {
+                ButtonDefaults.filledTonalButtonColors(containerColor = lc.lime, contentColor = lc.inkOnAccent)
+              } else {
+                ButtonDefaults.filledTonalButtonColors()
+              },
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
           ) {
             Icon(Icons.Rounded.GridView, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("App Clusters", fontSize = 12.sp)
+            Text("App Clusters", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
           }
         }
       }
@@ -972,8 +1037,11 @@ private fun FolderAppIconBadge(
   val size = sizeDp.coerceIn(26f, 52f).dp
   when {
     app.customIconUri != null -> {
+      val model: Any = remember(app.customIconUri) {
+        if (app.customIconUri.startsWith("/")) java.io.File(app.customIconUri) else app.customIconUri
+      }
       AsyncImage(
-        model = app.customIconUri,
+        model = model,
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = Modifier.size(size).clip(RoundedCornerShape(10.dp)),

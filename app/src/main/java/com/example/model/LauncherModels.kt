@@ -273,21 +273,22 @@ enum class LauncherUiSurface(
   val category: String,
   val isLightSurface: Boolean = false,
 ) {
-  WALLPAPER_MINIMAL("Wallpaper Minimal", "Pure full-bleed wallpaper with clean clock & A–Z edge index", "Minimal"),
-  PS5_CONSOLE_HUB("PlayStation 5 Hub", "Sleek floating top status bar, luminous hero card & horizontal console tile strip", "Console & Gaming"),
-  XBOX_DYNAMIC_BLADES("Xbox Series Blades", "Carbon asymmetric live blades, accent trim & quick-jump bento dashboard", "Console & Gaming"),
-  GAMING_STEAM_DECK("Steam Deck Setup", "Tactical RGB telemetry top bar, featured library card & quick-play deck", "Console & Gaming"),
-  MONOLITH_NOIR("Monolith Noir", "Ultra-dark AMOLED editorial minimalism with thin 1dp hairlines & quick pin list", "Minimal"),
-  DAYLIGHT_SWISS_LIGHT("Swiss Daylight", "Crisp bright daylight off-white grid surface with bold ink contrast & red accents", "Light & Paper", isLightSurface = true),
-  NOTHING_GLYPH_OS("Nothing OS Glyph", "Industrial monochrome hardware pills, dot-matrix telemetry & crimson status dot", "Minimal"),
-  APPLE_GLASS_BENTO("Frosted Glass Bento", "Layered translucent acrylic bento cards for calendar, music & 2x2 quick apps", "Glass & Desktop"),
-  JAPANDI_EDITORIAL("Japandi Warm Paper", "Warm sandstone washi cards, serene greeting & tactile rounded oat app shelf", "Light & Paper", isLightSurface = true),
-  RETRO_CRT_TERMINAL("Retro CRT Terminal", "Phosphor green CLI prompt header, ASCII bordered stats & instant app commands", "Retro & Cyber"),
-  MAC_STAGE_DOCK("Desktop Stage & Dock", "Floating top desktop bar with rounded translucent app dock shelf along bottom", "Glass & Desktop"),
-  CYBER_HUD_DECK("Cyberpunk Netrunner", "Cut-corner neon tactical brackets, live telemetry HUD & matrix launcher rail", "Retro & Cyber"),
-  METRO_LIVE_TILES("Metro Live Tiles", "Bold edge-to-edge rectangular color-blocked live tiles with crisp lowercase headers", "Glass & Desktop"),
-  EINK_PAPER_READER("E-Ink Digital Paper", "Zero-glare high-contrast black-on-paper distraction-free shelf with 1.5dp ink frames", "Light & Paper", isLightSurface = true),
-  CINEMA_POSTER_STAGE("Cinema Spotlight", "Anamorphic widescreen stage, spotlight featured app poster & bottom filmstrip", "Editorial"),
+  GLASS_UI(
+    displayName = "Glass UI",
+    tagline = "Translucent graphite glass cards, hairline borders & ember highlights",
+    category = "Built-in",
+  ),
+  ALTERNATIVE_UI(
+    displayName = "Alternative UI",
+    tagline = "High-contrast charcoal surfaces, lime accents & pill controls",
+    category = "Built-in",
+  );
+
+  fun toDesignMode(): LawncherDesignMode =
+    when (this) {
+      GLASS_UI -> LawncherDesignMode.GLASS
+      ALTERNATIVE_UI -> LawncherDesignMode.ALTERNATIVE
+    }
 }
 
 enum class AlphabetLayout(val displayName: String) {
@@ -729,6 +730,20 @@ data class AppUsageSummary(
   val rule: AppUsageRule?,
 )
 
+enum class LawncherDesignMode(
+  val displayName: String,
+  val tagline: String,
+) {
+  GLASS("Glass UI", "Translucent graphite glass cards, hairline borders & ember highlights"),
+  ALTERNATIVE("Alternative UI", "High-contrast charcoal surfaces, lime accents & pill controls");
+
+  fun toUiSurface(): LauncherUiSurface =
+    when (this) {
+      GLASS -> LauncherUiSurface.GLASS_UI
+      ALTERNATIVE -> LauncherUiSurface.ALTERNATIVE_UI
+    }
+}
+
 @Immutable
 data class GeneralSettings(
   val onboardingCompleted: Boolean = false,
@@ -738,6 +753,8 @@ data class GeneralSettings(
   val hapticFeedback: Boolean = true,
   val highContrastMode: Boolean = false,
   val welcomeSound: WelcomeSoundStyle = WelcomeSoundStyle.WARM_CHORD,
+  val showHomeStatusChips: Boolean = true,
+  val designMode: LawncherDesignMode = LawncherDesignMode.GLASS,
 )
 
 @Immutable
@@ -753,8 +770,8 @@ data class WidgetDashboardSettings(
 
 @Immutable
 data class LauncherSettings(
-  val activeThemeId: String = "theme_rapids_signature",
-  val uiSurface: LauncherUiSurface = LauncherUiSurface.WALLPAPER_MINIMAL,
+  val activeThemeId: String = "theme_ember_glass",
+  val uiSurface: LauncherUiSurface = LauncherUiSurface.GLASS_UI,
   val clock: ClockSettings = ClockSettings(),
   val appList: AppListSettings = AppListSettings(),
   val alphabetNav: AlphabetNavSettings = AlphabetNavSettings(),
@@ -790,7 +807,7 @@ data class ModularTheme(
   val isBuiltIn: Boolean = false,
   val category: String = "Custom",
   val accentColorArgb: Long = 0xFFFFFFFF,
-  val uiSurface: LauncherUiSurface = LauncherUiSurface.WALLPAPER_MINIMAL,
+  val uiSurface: LauncherUiSurface = LauncherUiSurface.GLASS_UI,
   val clock: ClockSettings = ClockSettings(),
   val appList: AppListSettings = AppListSettings(),
   val widgetDashboard: WidgetDashboardSettings = WidgetDashboardSettings(),

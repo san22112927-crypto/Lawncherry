@@ -189,6 +189,8 @@ class SettingsRepository(
     val GEN_HAPTIC = booleanPreferencesKey("gen_haptic")
     val GEN_HIGH_CONTRAST = booleanPreferencesKey("gen_high_contrast")
     val GEN_WELCOME_SOUND = stringPreferencesKey("gen_welcome_sound")
+    val GEN_HOME_STATUS_CHIPS = booleanPreferencesKey("gen_home_status_chips")
+    val GEN_DESIGN_MODE = stringPreferencesKey("gen_design_mode")
     val BUILTIN_NOTE_TEXT = stringPreferencesKey("builtin_note_text")
 
     // Fast hidden-apps storage
@@ -258,6 +260,7 @@ class SettingsRepository(
   suspend fun updateUiSurface(surface: LauncherUiSurface) {
     context.rapidsDataStore.edit { prefs ->
       prefs[Keys.UI_SURFACE] = surface.name
+      prefs[Keys.GEN_DESIGN_MODE] = surface.toDesignMode().name
     }
   }
 
@@ -380,6 +383,9 @@ class SettingsRepository(
       prefs[Keys.GEN_HAPTIC] = updated.hapticFeedback
       prefs[Keys.GEN_HIGH_CONTRAST] = updated.highContrastMode
       prefs[Keys.GEN_WELCOME_SOUND] = updated.welcomeSound.name
+      prefs[Keys.GEN_HOME_STATUS_CHIPS] = updated.showHomeStatusChips
+      prefs[Keys.GEN_DESIGN_MODE] = updated.designMode.name
+      prefs[Keys.UI_SURFACE] = updated.designMode.toUiSurface().name
     }
   }
 
@@ -393,10 +399,11 @@ class SettingsRepository(
    */
   suspend fun applyThemePaletteAndSurface(theme: ModularTheme, applySurfaceShell: Boolean = true) {
     context.rapidsDataStore.edit { prefs ->
-      val prevSurface = enumOrDefault(prefs[Keys.UI_SURFACE], LauncherUiSurface.WALLPAPER_MINIMAL)
+      val prevSurface = enumOrDefault(prefs[Keys.UI_SURFACE], LauncherUiSurface.GLASS_UI)
       prefs[Keys.ACTIVE_THEME_ID] = theme.id
       if (applySurfaceShell) {
         prefs[Keys.UI_SURFACE] = theme.uiSurface.name
+        prefs[Keys.GEN_DESIGN_MODE] = theme.uiSurface.toDesignMode().name
       }
 
       // Apply accent palette non-destructively
@@ -426,6 +433,7 @@ class SettingsRepository(
       }
       if (ThemeModuleType.UI_SURFACE in modules) {
         prefs[Keys.UI_SURFACE] = theme.uiSurface.name
+        prefs[Keys.GEN_DESIGN_MODE] = theme.uiSurface.toDesignMode().name
       }
       if (ThemeModuleType.CLOCK in modules) {
         val current = mapClock(prefs)
@@ -737,8 +745,8 @@ class SettingsRepository(
 
   private fun mapPreferences(prefs: Preferences): LauncherSettings =
     LauncherSettings(
-      activeThemeId = prefs[Keys.ACTIVE_THEME_ID] ?: "theme_rapids_signature",
-      uiSurface = enumOrDefault(prefs[Keys.UI_SURFACE], LauncherUiSurface.WALLPAPER_MINIMAL),
+      activeThemeId = prefs[Keys.ACTIVE_THEME_ID] ?: "theme_ember_glass",
+      uiSurface = enumOrDefault(prefs[Keys.UI_SURFACE], LauncherUiSurface.GLASS_UI),
       clock = mapClock(prefs),
       appList = mapAppList(prefs),
       alphabetNav = mapAlphabetNav(prefs),
@@ -941,6 +949,8 @@ class SettingsRepository(
       hapticFeedback = prefs[Keys.GEN_HAPTIC] ?: true,
       highContrastMode = prefs[Keys.GEN_HIGH_CONTRAST] ?: false,
       welcomeSound = enumOrDefault(prefs[Keys.GEN_WELCOME_SOUND], WelcomeSoundStyle.WARM_CHORD),
+      showHomeStatusChips = prefs[Keys.GEN_HOME_STATUS_CHIPS] ?: true,
+      designMode = enumOrDefault(prefs[Keys.GEN_DESIGN_MODE], LawncherDesignMode.GLASS),
     )
 
   private fun encodeBindings(bindings: Map<FloatingGestureSlot, FloatingGestureBinding>): String {

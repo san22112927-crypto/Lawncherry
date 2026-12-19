@@ -696,6 +696,14 @@ fun GeneralSettingsScreen(
     }
 
     StudioCard(title = "Interactions & Accessibility") {
+      LabeledSwitchRow(
+        label = "Home status chips",
+        description = "Show date and battery pills at the top of the home screen.",
+        checked = gen.showHomeStatusChips,
+        onCheckedChange = { enabled ->
+          scope.launch { viewModel.settingsRepo.updateGeneral { it.copy(showHomeStatusChips = enabled) } }
+        },
+      )
       ChipSelectorRow(
         label = "Empty Wallpaper Tap Action",
         options = WallpaperTapAction.entries,

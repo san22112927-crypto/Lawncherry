@@ -1,5 +1,6 @@
 package com.example.gesture
 
+import com.example.security.PinHasher
 import java.security.MessageDigest
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -75,6 +76,12 @@ object UnistrokeRecognizer {
     val digest = MessageDigest.getInstance("SHA-256").digest(salted.toByteArray())
     return digest.joinToString("") { "%02x".format(it) }
   }
+
+  /** New PINs: delegates to [PinHasher] (random per-hash salt + PBKDF2). Format: v2$iterations$saltHex$hashHex */
+  fun hashPinSecure(pin: String): String = PinHasher.hash(pin)
+
+  /** Verifies v2 hashes and still accepts legacy (v1) SHA-256 hashes created by earlier builds. */
+  fun verifyPin(pin: String, stored: String): Boolean = PinHasher.verify(pin, stored)
 
   private fun resample(points: List<GesturePoint>, n: Int): List<GesturePoint> {
     val src = points.toMutableList()

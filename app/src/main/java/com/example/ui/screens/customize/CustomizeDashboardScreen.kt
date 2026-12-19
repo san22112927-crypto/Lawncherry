@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,7 +37,13 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.*
 import com.example.ui.components.HomeClockView
+import com.example.ui.components.LcCard
+import com.example.ui.components.LcTone
 import com.example.ui.components.WallpaperCanvas
+import com.example.ui.theme.LcShapes
+import com.example.ui.theme.LocalLawncherDesignMode
+import com.example.ui.theme.glass
+import com.example.ui.theme.lawncher
 import com.example.ui.theme.toFontFamily
 import com.example.util.LauncherLinks
 import com.example.viewmodel.CustomizeSectionId
@@ -83,8 +90,8 @@ fun CustomizeDashboardScreen(
         DashboardItemSpec(
           sectionId = CustomizeSectionId.UI_SURFACES,
           category = StudioCategory.LOOK_AND_FEEL,
-          title = "UI Surfaces (${LauncherUiSurface.entries.size})",
-          subtitle = "PS5, Xbox, Steam Deck, Monochrome, Swiss Light, Glass Bento, CRT & more",
+          title = "Built-in Interfaces (${LauncherUiSurface.entries.size})",
+          subtitle = "Glass UI (default) & Alternative UI — complete visual systems",
           badge = s.uiSurface.displayName,
           icon = Icons.Rounded.DashboardCustomize,
         ),
@@ -92,7 +99,7 @@ fun CustomizeDashboardScreen(
           sectionId = CustomizeSectionId.THEME_STUDIO,
           category = StudioCategory.LOOK_AND_FEEL,
           title = "Themes (${state.themes.size})",
-          subtitle = "Curated full identities + modular component mixer & JSON upload",
+          subtitle = "Curated full identities & modular component mixer",
           badge = activeThemeName,
           icon = Icons.Rounded.Palette,
         ),
@@ -271,15 +278,23 @@ fun CustomizeDashboardScreen(
           }
         },
         actions = {
+          val isLcTop = LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE
+          val lcTop = MaterialTheme.lawncher
           FilledTonalButton(
             onClick = { viewModel.setHomeArrangeMode(true) },
             shape = CircleShape,
+            colors =
+              if (isLcTop) {
+                ButtonDefaults.filledTonalButtonColors(containerColor = lcTop.lime, contentColor = lcTop.inkOnAccent)
+              } else {
+                ButtonDefaults.filledTonalButtonColors()
+              },
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             modifier = Modifier.padding(end = 8.dp).testTag("customize_arrange_home_btn"),
           ) {
             Icon(Icons.Rounded.OpenWith, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Arrange", fontSize = 12.sp)
+            Text("Arrange", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
           }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -311,6 +326,66 @@ fun CustomizeDashboardScreen(
           }
         }
 
+        item(key = "built_in_ui_quick_switch") {
+          val activeMode = s.general.designMode
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            LawncherDesignMode.entries.forEach { mode ->
+              val isSelected = activeMode == mode
+              val modeAccent = if (mode == LawncherDesignMode.GLASS) Color(0xFFFF5A14) else Color(0xFFC5F135)
+              Box(
+                modifier =
+                  Modifier.weight(1f)
+                    .defaultMinSize(minHeight = 52.dp)
+                    .then(
+                      if (LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE) {
+                        Modifier.clip(LcShapes.CardSmall)
+                          .background(if (isSelected) MaterialTheme.lawncher.lime.copy(alpha = 0.20f) else MaterialTheme.lawncher.card)
+                      } else {
+                        Modifier.glass(raised = isSelected, selected = isSelected, radius = 18.dp)
+                          .clip(RoundedCornerShape(18.dp))
+                      }
+                    )
+                    .clickable(role = Role.Button) { viewModel.setDesignMode(mode) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("dashboard_design_mode_${mode.name}"),
+                contentAlignment = Alignment.CenterStart,
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(modeAccent))
+                    Text(
+                      text = mode.displayName,
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  if (isSelected) {
+                    Icon(
+                      Icons.Rounded.CheckCircle,
+                      contentDescription = "Active UI mode",
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(16.dp),
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+
         item(key = "theme_showcase_strip") {
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -332,11 +407,19 @@ fun CustomizeDashboardScreen(
                 )
               }
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val isLcRemix = LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE
+                val lcRemix = MaterialTheme.lawncher
                 FilledTonalButton(
                   onClick = { viewModel.shuffleModularVibe() },
                   shape = CircleShape,
+                  colors =
+                    if (isLcRemix) {
+                      ButtonDefaults.filledTonalButtonColors(containerColor = lcRemix.cardHigh, contentColor = lcRemix.lime)
+                    } else {
+                      ButtonDefaults.filledTonalButtonColors()
+                    },
                   contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                  modifier = Modifier.height(34.dp).testTag("remix_vibe_btn"),
+                  modifier = Modifier.height(36.dp).testTag("remix_vibe_btn"),
                 ) {
                   Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(15.dp))
                   Spacer(Modifier.width(5.dp))
@@ -360,16 +443,19 @@ fun CustomizeDashboardScreen(
                 val isSelected = s.activeThemeId == theme.id
                 val accent = theme.accentColorArgb.toComposeColor()
                 val bgTone = theme.appList.backgroundColorArgb.toComposeColor()
-                Surface(
-                  shape = RoundedCornerShape(20.dp),
-                  color =
-                    if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainer,
-                  tonalElevation = if (isSelected) 4.dp else 1.dp,
+                Box(
                   modifier =
                     Modifier.width(126.dp)
-                      .clip(RoundedCornerShape(20.dp))
-                      .clickable {
+                      .then(
+                        if (LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE) {
+                          Modifier.clip(LcShapes.CardSmall)
+                            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.lawncher.card)
+                        } else {
+                          Modifier.glass(raised = isSelected, selected = isSelected, radius = 20.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                        }
+                      )
+                      .clickable(role = Role.Button) {
                         scope.launch {
                           viewModel.settingsRepo.applyThemePaletteAndSurface(theme)
                           viewModel.showStatus("Applied ${theme.name} (layout & clock preserved)")
@@ -430,11 +516,24 @@ fun CustomizeDashboardScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               items(StudioCategory.entries, key = { it.name }) { cat ->
+                val isLcChip = LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE
+                val lcChip = MaterialTheme.lawncher
                 FilterChip(
                   selected = selectedCategory == cat,
                   onClick = { selectedCategory = cat },
                   label = { Text(cat.label) },
                   shape = CircleShape,
+                  colors =
+                    if (isLcChip) {
+                      FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = lcChip.lime,
+                        selectedLabelColor = lcChip.inkOnAccent,
+                        containerColor = lcChip.card,
+                        labelColor = lcChip.ink,
+                      )
+                    } else {
+                      FilterChipDefaults.filterChipColors()
+                    },
                 )
               }
             }
@@ -473,48 +572,69 @@ fun CustomizeDashboardScreen(
         }
 
         item(key = "official_links_footer") {
-          Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-          ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Image(
-                  painter = painterResource(R.drawable.lawncher_logo),
-                  contentDescription = null,
-                  contentScale = ContentScale.Crop,
-                  modifier = Modifier.size(36.dp).clip(CircleShape),
+          val isLcFooter = LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE
+          val lcFooter = MaterialTheme.lawncher
+          val footerBody: @Composable ColumnScope.() -> Unit = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              Image(
+                painter = painterResource(R.drawable.lawncher_logo),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(36.dp).clip(CircleShape),
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text("LAWNCHER Online & Themes", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                  "Open the official website or browse the LAWNCHER source repository.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                  Text("LAWNCHER Online & Themes", fontWeight = FontWeight.SemiBold)
-                  Text(
-                    "Open the official website, source repo, or upload custom theme JSON files.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
               }
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                FilledTonalButton(
-                  onClick = { LauncherLinks.openExternalUrl(context, LauncherLinks.OFFICIAL_WEBSITE_URL) },
-                  shape = CircleShape,
-                  modifier = Modifier.weight(1f).testTag("open_official_website_btn"),
-                ) {
-                  Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(6.dp))
-                  Text("Official Website", fontSize = 12.sp)
-                }
-                OutlinedButton(
-                  onClick = { LauncherLinks.openExternalUrl(context, LauncherLinks.GITHUB_REPO_URL) },
-                  shape = CircleShape,
-                  modifier = Modifier.weight(1f).testTag("open_github_repo_btn"),
-                ) {
-                  Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(6.dp))
-                  Text("GitHub Repo", fontSize = 12.sp)
-                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+              FilledTonalButton(
+                onClick = { LauncherLinks.openExternalUrl(context, LauncherLinks.OFFICIAL_WEBSITE_URL) },
+                shape = CircleShape,
+                colors =
+                  if (isLcFooter) {
+                    ButtonDefaults.filledTonalButtonColors(containerColor = lcFooter.lime, contentColor = lcFooter.inkOnAccent)
+                  } else {
+                    ButtonDefaults.filledTonalButtonColors()
+                  },
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("open_official_website_btn"),
+              ) {
+                Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Official Website", fontSize = 12.sp)
               }
+              OutlinedButton(
+                onClick = { LauncherLinks.openExternalUrl(context, LauncherLinks.GITHUB_REPO_URL) },
+                shape = CircleShape,
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("open_github_repo_btn"),
+              ) {
+                Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("GitHub Repo", fontSize = 12.sp)
+              }
+            }
+          }
+          if (isLcFooter) {
+            LcCard(
+              modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+              tone = LcTone.Surface,
+              contentPadding = 16.dp,
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = footerBody)
+            }
+          } else {
+            Box(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .padding(top = 8.dp)
+                  .glass(radius = 24.dp)
+                  .padding(16.dp),
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = footerBody)
             }
           }
         }
@@ -531,19 +651,22 @@ private fun PixelStudioGridTile(
 ) {
   val isFeatured =
     spec.sectionId == CustomizeSectionId.UI_SURFACES || spec.sectionId == CustomizeSectionId.THEME_STUDIO
-  Surface(
-    shape = RoundedCornerShape(22.dp),
-    color =
-      if (isFeatured) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
-      else MaterialTheme.colorScheme.surfaceContainer,
-    tonalElevation = if (isFeatured) 3.dp else 1.dp,
-    modifier =
-      modifier
-        .heightIn(min = 148.dp)
-        .clip(RoundedCornerShape(22.dp))
-        .clickable(onClick = onClick)
-        .testTag("dashboard_card_${spec.sectionId.name}"),
-  ) {
+  val isLc = LocalLawncherDesignMode.current == LawncherDesignMode.ALTERNATIVE
+  val tileMod =
+    modifier
+      .heightIn(min = 148.dp)
+      .then(
+        if (isLc) {
+          Modifier.clip(LcShapes.Card)
+            .background(if (isFeatured) MaterialTheme.lawncher.cardHigh else MaterialTheme.lawncher.card)
+        } else {
+          Modifier.glass(raised = isFeatured, radius = 22.dp)
+            .clip(RoundedCornerShape(22.dp))
+        }
+      )
+      .clickable(role = Role.Button, onClick = onClick)
+      .testTag("dashboard_card_${spec.sectionId.name}")
+  Box(modifier = tileMod) {
     Column(
       modifier = Modifier.fillMaxSize().padding(14.dp),
       verticalArrangement = Arrangement.SpaceBetween,
@@ -572,12 +695,17 @@ private fun PixelStudioGridTile(
             modifier = Modifier.size(20.dp),
           )
         }
-        Icon(
-          imageVector = Icons.Rounded.ArrowOutward,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(16.dp),
-        )
+        Box(
+          modifier = Modifier.size(32.dp).background(Color.White.copy(alpha = 0.08f), CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.ArrowOutward,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+          )
+        }
       }
 
       Spacer(Modifier.height(10.dp))

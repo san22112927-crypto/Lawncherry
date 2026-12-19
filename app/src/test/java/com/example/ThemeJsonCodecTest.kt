@@ -23,13 +23,13 @@ class ThemeJsonCodecTest {
     val startNs = System.nanoTime()
     val builtIns = ThemeJsonCodec.builtInThemes()
     val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
-    assertTrue("Expected at least 130 built-in themes, got ${builtIns.size}", builtIns.size >= 130)
+    assertTrue("Expected at least 115 built-in themes, got ${builtIns.size}", builtIns.size >= 115)
     assertTrue("Expected at least 106 fonts, got ${LauncherFont.entries.size}", LauncherFont.entries.size >= 106)
     assertEquals("Expected 100 distinct visible clock styles", 100, ClockStyle.entries.size - 1)
-    assertEquals("Expected 15 ready-made UI surfaces", 15, LauncherUiSurface.entries.size)
-    assertTrue("Rapids Signature flagship theme missing", builtIns.any { it.id == "theme_rapids_signature" })
-    assertTrue("PS5 Hub showcase theme missing", builtIns.any { it.uiSurface == LauncherUiSurface.PS5_CONSOLE_HUB })
-    assertTrue("Xbox Blades showcase theme missing", builtIns.any { it.uiSurface == LauncherUiSurface.XBOX_DYNAMIC_BLADES })
+    assertEquals("Expected exactly 2 built-in UI interfaces", 2, LauncherUiSurface.entries.size)
+    assertEquals(LauncherUiSurface.GLASS_UI, LauncherUiSurface.entries.first())
+    assertTrue("Glass UI flagship theme missing", builtIns.any { it.id == "theme_ember_glass" && it.uiSurface == LauncherUiSurface.GLASS_UI })
+    assertTrue("Alternative UI flagship theme missing", builtIns.any { it.id == "theme_lc_studio" && it.uiSurface == LauncherUiSurface.ALTERNATIVE_UI })
     assertTrue("Pinterest Curated theme collection missing", builtIns.count { it.category == "Pinterest Curated" } >= 8)
     assertTrue("Designer Swiss Railway Grid theme missing", builtIns.any { it.id == "theme_swiss_timetable" })
     assertEquals(builtIns.size, builtIns.map { it.id }.distinct().size)
@@ -42,7 +42,7 @@ class ThemeJsonCodecTest {
     val source = first.copy(
       name = "Round Trip Mix",
       category = "Custom Studio",
-      uiSurface = LauncherUiSurface.GAMING_STEAM_DECK,
+      uiSurface = LauncherUiSurface.ALTERNATIVE_UI,
       clock = first.clock.copy(
         style = ClockStyle.RADAR_SONAR_SWEEP,
         orientation = ClockOrientation.TILTED_LEFT,
@@ -66,7 +66,7 @@ class ThemeJsonCodecTest {
     assertNotNull(decoded)
     assertEquals("Round Trip Mix", decoded?.name)
     assertEquals("Custom Studio", decoded?.category)
-    assertEquals(LauncherUiSurface.GAMING_STEAM_DECK, decoded?.uiSurface)
+    assertEquals(LauncherUiSurface.ALTERNATIVE_UI, decoded?.uiSurface)
     assertEquals(ClockStyle.RADAR_SONAR_SWEEP, decoded?.clock?.style)
     assertEquals(ClockOrientation.TILTED_LEFT, decoded?.clock?.orientation)
     assertEquals(LauncherFont.JETBRAINS_MONO, decoded?.clock?.font)
@@ -83,5 +83,19 @@ class ThemeJsonCodecTest {
   @Test
   fun decodeInvalidJson_returnsNullSafely() {
     assertNull(ThemeJsonCodec.decode("{invalid-json"))
+  }
+
+  @Test
+  fun emberGlassAndLcStudioThemes_arePresentAndKeepIndependentSettingsDefaults() {
+    val builtIns = ThemeJsonCodec.builtInThemes()
+    val ember = builtIns.firstOrNull { it.id == "theme_ember_glass" }
+    val studio = builtIns.firstOrNull { it.id == "theme_lc_studio" }
+    assertNotNull(ember)
+    assertEquals(0xFFFF5A14, ember!!.accentColorArgb)
+    assertEquals(LauncherUiSurface.GLASS_UI, ember.uiSurface)
+    assertTrue(ember.isBuiltIn)
+    assertNotNull(studio)
+    assertEquals(LauncherUiSurface.ALTERNATIVE_UI, studio!!.uiSurface)
+    assertTrue(studio.isBuiltIn)
   }
 }

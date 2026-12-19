@@ -43,6 +43,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.model.*
+import com.example.ui.theme.LocalLawncher
+import com.example.ui.theme.LocalLawncherDesignMode
+import com.example.ui.theme.lawncher
 import com.example.widget.RapidsAppWidgetHost
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -101,6 +104,10 @@ fun WidgetLayer(
   if (widgets.isEmpty() || containerWidthPx <= 0 || containerHeightPx <= 0) return
 
   val density = LocalDensity.current
+  val designMode = LocalLawncherDesignMode.current
+  val isLc = designMode == LawncherDesignMode.ALTERNATIVE
+  val lc = MaterialTheme.lawncher
+  val glassTokens = LocalLawncher.current
   val containerDpW = with(density) { containerWidthPx.toDp().value }
   var activeEditWidgetId by remember { mutableStateOf<Long?>(null) }
 
@@ -144,6 +151,14 @@ fun WidgetLayer(
         val yPx = (liveYFrac.coerceIn(0.06f, 0.82f) * containerHeightPx).roundToInt()
         val shape = resolveWidgetShape(lead.widgetShape, lead.cornerRadiusDp)
 
+        val cardFill =
+          if (isLc) lc.card.copy(alpha = lead.alpha.coerceIn(0.2f, 1f))
+          else Color(0xFF0E1015).copy(alpha = lead.alpha.coerceIn(0.28f, 0.94f))
+        val cardRim =
+          if (isLc) lc.hairline
+          else glassTokens.hairline
+        val editRimColor = if (isLc) lc.lime else glassTokens.accent
+
         Box(
           modifier =
             Modifier.offset { IntOffset(xPx, yPx) }
@@ -152,9 +167,9 @@ fun WidgetLayer(
               .clip(shape)
               .then(
                 if (lead.showCardBackground) {
-                  Modifier.background(Color(0xFF0A0C12).copy(alpha = lead.alpha.coerceIn(0.2f, 1f)))
+                  Modifier.background(cardFill)
                     .then(
-                      if (dashboardSettings.showCardBorders) Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+                      if (dashboardSettings.showCardBorders) Modifier.border(1.dp, cardRim, shape)
                       else Modifier
                     )
                 } else {
@@ -191,7 +206,7 @@ fun WidgetLayer(
               }
               .then(
                 if (isSlotEditing) {
-                  Modifier.border(1.75.dp, Color.White.copy(alpha = 0.90f), shape)
+                  Modifier.border(2.dp, editRimColor.copy(alpha = 0.92f), shape)
                     .pointerInput(lead.id, containerWidthPx, containerHeightPx, stackMembers.size) {
                       detectDragGestures(
                         onDrag = { change, dragAmount ->
@@ -264,8 +279,8 @@ fun WidgetLayer(
                 Modifier.align(Alignment.BottomCenter)
                   .padding(start = 6.dp, end = 48.dp, bottom = 5.dp)
                   .clip(CircleShape)
-                  .background(Color(0xDE07090D))
-                  .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                  .background(if (isLc) lc.cardHigh else Color(0xDE0C1018))
+                  .border(1.dp, if (isLc) lc.lime.copy(alpha = 0.45f) else glassTokens.hairline, CircleShape)
                   .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
               IconButton(
@@ -349,15 +364,22 @@ fun WidgetLayer(
           activeEditWidgetId = null
           onExitEditMode()
         },
+        colors =
+          if (isLc) {
+            ButtonDefaults.filledTonalButtonColors(containerColor = lc.lime, contentColor = lc.inkOnAccent)
+          } else {
+            ButtonDefaults.filledTonalButtonColors(containerColor = glassTokens.accent, contentColor = glassTokens.onAccent)
+          },
         modifier =
           Modifier.align(Alignment.TopCenter)
             .statusBarsPadding()
             .padding(top = 12.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .testTag("done_editing_widget_btn"),
       ) {
         Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Done Editing Widgets")
+        Text("Done Editing Widgets", fontWeight = FontWeight.SemiBold)
       }
     }
   }

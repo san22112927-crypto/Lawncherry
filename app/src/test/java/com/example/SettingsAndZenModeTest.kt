@@ -7,6 +7,7 @@ import com.example.data.local.RapidsDatabase
 import com.example.data.preferences.SettingsRepository
 import com.example.data.preferences.ThemeJsonCodec
 import com.example.model.InstalledApp
+import com.example.model.LawncherDesignMode
 import com.example.model.ThemeModuleType
 import com.example.model.ZenModeSettings
 import com.example.security.UsageBreakerManager
@@ -104,5 +105,25 @@ class SettingsAndZenModeTest {
 
     repo.updateFloatingButton { it.copy(customImagePath = null) }
     assertEquals(null, repo.settingsFlow.first().floatingButton.customImagePath)
+  }
+
+  @Test
+  fun designMode_defaultsToGlassAndPersistsWithoutClearingOtherSettings() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = RapidsDatabase.getInstance(context)
+    val repo = SettingsRepository(context, db.themePresetDao())
+
+    assertEquals(LawncherDesignMode.GLASS, repo.settingsFlow.first().general.designMode)
+    val customPath = "/data/user/0/com.example/files/keep_me.png"
+    repo.updateFloatingButton { it.copy(customImagePath = customPath) }
+
+    repo.updateGeneral { it.copy(designMode = LawncherDesignMode.ALTERNATIVE, showHomeStatusChips = false) }
+    val updated = repo.settingsFlow.first()
+    assertEquals(LawncherDesignMode.ALTERNATIVE, updated.general.designMode)
+    assertFalse(updated.general.showHomeStatusChips)
+    assertEquals(customPath, updated.floatingButton.customImagePath)
+
+    repo.updateGeneral { it.copy(designMode = LawncherDesignMode.GLASS, showHomeStatusChips = true) }
+    assertEquals(LawncherDesignMode.GLASS, repo.settingsFlow.first().general.designMode)
   }
 }

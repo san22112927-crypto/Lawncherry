@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,11 +72,16 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.apps.IconPackHelper
 import com.example.model.*
+import com.example.ui.theme.LcShapes
+import com.example.ui.theme.LocalLawncherDesignMode
+import com.example.ui.theme.glass
+import com.example.ui.theme.lawncher
 import com.example.ui.theme.toComposeFontWeight
 import com.example.ui.theme.toFontFamily
 import java.io.File
@@ -169,7 +175,10 @@ fun AppListOverlay(
         }
       }
 
-    val drawerEntries =
+    // App search (UI1): blank query keeps the full A-Z drawer; otherwise a flat ranked result list.
+    var searchQuery by remember { mutableStateOf("") }
+
+    val baseDrawerEntries =
       remember(orderedApps, appListSettings.showSectionHeaders, appListSettings.listOrder) {
         val groups = orderedApps.groupBy { it.indexLetter }
         val orderedLetters =
@@ -225,6 +234,16 @@ fun AppListOverlay(
               }
             }
           }
+        }
+      }
+
+    val drawerEntries =
+      remember(baseDrawerEntries, orderedApps, searchQuery) {
+        if (searchQuery.isBlank()) {
+          baseDrawerEntries
+        } else {
+          filterByQuery(orderedApps, searchQuery) { it.displayName }
+            .mapIndexed { idx, app -> DrawerListEntry.AppEntry(app, idx) }
         }
       }
 
@@ -389,13 +408,40 @@ fun AppListOverlay(
       val horizontalPaddingEnd =
         if (alphabetSettings.enabled && alphabetSettings.position == AlphabetPosition.RIGHT) 58.dp else 18.dp
 
+      val designMode = LocalLawncherDesignMode.current
+      val searchBgMod =
+        if (designMode == LawncherDesignMode.ALTERNATIVE) {
+          Modifier.background(MaterialTheme.lawncher.card.copy(alpha = 0.88f), LcShapes.Pill)
+        } else {
+          Modifier.background(Color.Black.copy(alpha = 0.42f), LcShapes.Pill)
+            .glass(raised = false, radius = 28.dp)
+        }
+      LcSearchField(
+        value = searchQuery,
+        onValueChange = { searchQuery = it },
+        modifier =
+          Modifier.align(Alignment.TopCenter)
+            .padding(start = horizontalPaddingStart, end = horizontalPaddingEnd, top = 8.dp)
+            .zIndex(1f)
+            .then(searchBgMod),
+      )
+
       LazyColumn(
         state = listState,
         reverseLayout = appListSettings.listOrder == AppListOrder.BOTTOM_UP,
         modifier = Modifier.fillMaxSize().testTag("app_drawer_list"),
-        contentPadding = PaddingValues(start = horizontalPaddingStart, end = horizontalPaddingEnd, top = 10.dp, bottom = 84.dp),
+        contentPadding = PaddingValues(start = horizontalPaddingStart, end = horizontalPaddingEnd, top = 72.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(appListSettings.spacingDp.dp),
       ) {
+        if (searchQuery.isNotBlank() && drawerEntries.isEmpty()) {
+          item(key = "empty_search_notice") {
+            Text(
+              text = "No apps match \"${searchQuery.trim()}\"",
+              modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp).testTag("app_search_empty"),
+              style = TextStyle(fontFamily = fontFamily, fontSize = 14.sp, color = textColor.copy(alpha = 0.78f), shadow = crispTextShadow, textAlign = TextAlign.Center),
+            )
+          }
+        }
         if (orderedApps.isEmpty()) {
           item(key = "empty_notice_banner") {
             Column(
@@ -851,7 +897,13 @@ private fun AppRowItem(
         }
         .defaultMinSize(minHeight = settings.rowHeightDp.coerceIn(48f, 96f).dp)
         .clip(RoundedCornerShape(14.dp))
-        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        .combinedClickable(
+          onClickLabel = "Open ${app.displayName}",
+          onLongClickLabel = "More options for ${app.displayName}",
+          role = Role.Button,
+          onClick = onClick,
+          onLongClick = onLongClick,
+        )
         .padding(horizontal = 8.dp, vertical = 5.dp)
         .testTag("app_row_${app.packageName}"),
     horizontalAlignment = horizontalAlign,

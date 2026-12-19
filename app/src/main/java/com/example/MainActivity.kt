@@ -101,6 +101,7 @@ class MainActivity : FragmentActivity() {
         darkTheme = !isLightSurface,
         dynamicColor = false,
         accentArgb = activeAccentArgb,
+        designMode = state.settings.general.designMode,
       ) {
         if (!state.settingsLoaded) {
           Box(modifier = Modifier.fillMaxSize().background(ComposeColor(0xFF060709)))
@@ -123,6 +124,8 @@ class MainActivity : FragmentActivity() {
               viewModel.welcomeAudio.stopOnboardingAmbient()
               viewModel.completeOnboarding()
             },
+            designMode = state.settings.general.designMode,
+            onSelectDesignMode = { mode -> viewModel.setDesignMode(mode) },
           )
         } else {
           BackHandler(enabled = true) {

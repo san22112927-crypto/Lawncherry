@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -99,20 +101,25 @@ class ExampleRobolectricTest {
       composeRule.waitForIdle()
     }
 
-    // Customize button is moved off the main wing into the upper left wing
+    // Customize button and rectangular left swipe handle are removed from the main screen
     composeRule.onAllNodesWithTag("home_customize_button").assertCountEquals(0)
+    composeRule.onAllNodesWithTag("left_closet_handle").assertCountEquals(0)
 
-    // Bare swipe right without tapping the left handle must NOT open Left Widgets drawer
-    composeRule.onNodeWithTag("home_screen").performTouchInput { swipeRight() }
+    // Bare swipe up or swipe left without tapping first must NOT open either wing
+    composeRule.onNodeWithTag("home_screen").performTouchInput { swipeUp() }
     composeRule.mainClock.advanceTimeBy(300L)
     composeRule.waitForIdle()
     composeRule.onAllNodesWithTag("folders_drawer_overlay").assertCountEquals(0)
 
-    // Tap the left handle to arm it, verify hint appears, then swipe right to open Left Widgets & App Clusters feed
-    composeRule.onNodeWithTag("left_closet_handle").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("home_screen").performTouchInput { swipeLeft() }
+    composeRule.mainClock.advanceTimeBy(300L)
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("left_closet_swipe_hint").assertIsDisplayed()
-    composeRule.onNodeWithTag("home_screen").performTouchInput { swipeRight() }
+    composeRule.onAllNodesWithTag("app_list_overlay").assertCountEquals(0)
+
+    // Tap anywhere on empty screen, then swipe UP within 1s to open Left Widgets & App Clusters feed
+    composeRule.onNodeWithTag("home_screen").performTouchInput { click() }
+    composeRule.mainClock.advanceTimeBy(180L)
+    composeRule.onNodeWithTag("home_screen").performTouchInput { swipeUp() }
     composeRule.mainClock.advanceTimeBy(300L)
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("folders_drawer_overlay").assertIsDisplayed()
@@ -152,7 +159,9 @@ class ExampleRobolectricTest {
     }
     composeRule.waitForIdle()
 
-    // Swiping inward from the right opens clean A-Z App List Overlay (NO 'X' close button, NO search bar, NO "Applications" header)
+    // Tap anywhere on empty screen, then swipe LEFT within 1s to open clean A-Z App List Overlay
+    composeRule.onNodeWithTag("home_screen").performTouchInput { click() }
+    composeRule.mainClock.advanceTimeBy(180L)
     composeRule.onNodeWithTag("home_screen").performTouchInput { swipeLeft() }
     composeRule.mainClock.advanceTimeBy(300L)
     composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -190,9 +199,22 @@ class ExampleRobolectricTest {
     assertTrue("Expected REQUEST_DELETE_PACKAGES normal permission for uninstall flow", "android.permission.REQUEST_DELETE_PACKAGES" in perms)
     assertTrue("Unexpected PACKAGE_USAGE_STATS permission", "android.permission.PACKAGE_USAGE_STATS" !in perms)
 
+    val mainActivityInfo =
+      pkgInfo.activities?.firstOrNull { it.name == MainActivity::class.java.name }
+    assertEquals(
+      "MainActivity must be locked to portrait orientation",
+      android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+      mainActivityInfo?.screenOrientation,
+    )
+
     val customizeActivityInfo =
       pkgInfo.activities?.firstOrNull { it.name == CustomizeActivity::class.java.name }
     assertNotNull("CustomizeActivity must be registered in AndroidManifest", customizeActivityInfo)
+    assertEquals(
+      "CustomizeActivity must be locked to portrait orientation",
+      android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+      customizeActivityInfo?.screenOrientation,
+    )
     assertTrue(
       "CustomizeActivity should use a dedicated taskAffinity so it can appear independently in Recent Apps",
       customizeActivityInfo?.taskAffinity?.endsWith(".customize") == true,

@@ -25,6 +25,7 @@ import com.example.gesture.GesturePoint
 import com.example.gesture.UnistrokeRecognizer
 import com.example.model.*
 import com.example.security.BiometricAuthHelper
+import com.example.security.PinHasher
 import com.example.security.UsageBreakerManager
 import com.example.util.LauncherLinks
 import java.io.File
@@ -33,6 +34,7 @@ import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 sealed interface LauncherRoute {
@@ -43,7 +45,7 @@ sealed interface LauncherRoute {
 }
 
 enum class CustomizeSectionId(val title: String) {
-  UI_SURFACES("UI Surfaces (15)"),
+  UI_SURFACES("Built-in UIs (2)"),
   WALLPAPER_STUDIO("Wallpaper Studio"),
   CLOCK_STUDIO("Clock Studio"),
   TYPOGRAPHY_STUDIO("Typography & Fonts"),
@@ -522,10 +524,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
+  fun setDesignMode(mode: LawncherDesignMode) {
+    viewModelScope.launch {
+      settingsRepo.updateGeneral { it.copy(designMode = mode) }
+      _statusMessage.value = "Switched interface to ${mode.displayName}."
+    }
+  }
+
   fun setUiSurface(surface: LauncherUiSurface) {
     viewModelScope.launch {
       settingsRepo.updateUiSurface(surface)
-      _statusMessage.value = "Switched UI Surface to ${surface.displayName}"
+      _statusMessage.value = "Switched interface to ${surface.displayName}."
     }
   }
 
@@ -803,7 +812,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun verifySecretRecoveryPin(pin: String): Boolean {
     val hash = cachedRecoveryHash ?: return false
-    val ok = UnistrokeRecognizer.hashPin(pin.trim()) == hash
+    val trimmed = pin.trim()
+    val ok = PinHasher.verify(trimmed, hash)
+    if (ok && PinHasher.needsUpgrade(hash)) {
+      viewModelScope.launch {
+        val upgraded = withContext(Dispatchers.Default) { PinHasher.hash(trimmed) }
+        cachedRecoveryHash = upgraded
+        secretGestureDao.upsert(
+          SecretGestureEntity(
+            id = "primary",
+            gestureType = cachedSecretType.name,
+            normalizedPointsJson = UnistrokeRecognizer.serializePoints(cachedSecretTemplate),
+            recoveryPinHash = upgraded,
+          )
+        )
+      }
+    }
     if (ok) triggerSecretGestureAction()
     return ok
   }
@@ -834,8 +858,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       val normalized =
         if (type == SecretGestureType.TWO_FINGER_TAP) emptyList()
         else UnistrokeRecognizer.normalize(rawPoints)
-      val pinHash = recoveryPin?.trim()?.takeIf { it.length >= 4 }?.let { UnistrokeRecognizer.hashPin(it) }
-        ?: cachedRecoveryHash
+      val pinHash = recoveryPin?.trim()?.takeIf { it.length >= 4 }?.let {
+        withContext(Dispatchers.Default) { PinHasher.hash(it) }
+      } ?: cachedRecoveryHash
       secretGestureDao.upsert(
         SecretGestureEntity(
           id = "primary",
