@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -53,7 +55,9 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -79,6 +83,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 
 private sealed interface DrawerListEntry {
@@ -245,8 +250,9 @@ fun AppListOverlay(
 
     val listState = rememberLazyListState()
     val density = LocalDensity.current
+    val currentOnFirstVisibleLetterChanged by rememberUpdatedState(onFirstVisibleLetterChanged)
+    val currentOnClose by rememberUpdatedState(onClose)
 
-    val currentScrubLetter = scrubLetterState.value
     LaunchedEffect(visible, targetLetterFilter, drawerEntries.isEmpty()) {
       if (visible && !targetLetterFilter.isNullOrBlank() && drawerEntries.isNotEmpty()) {
         val targetIdx = resolveNearestIndex(targetLetterFilter)
@@ -255,12 +261,27 @@ fun AppListOverlay(
         }
       }
     }
-    LaunchedEffect(scrubRequestSeq, currentScrubLetter, drawerEntries.isEmpty()) {
-      if (visible && currentScrubLetter != null && drawerEntries.isNotEmpty()) {
-        val targetIdx = resolveNearestIndex(currentScrubLetter)
+    LaunchedEffect(visible, scrubRequestSeq, drawerEntries.isEmpty()) {
+      val requestedLetter = scrubLetterState.value
+      if (visible && requestedLetter != null && drawerEntries.isNotEmpty()) {
+        val targetIdx = resolveNearestIndex(requestedLetter)
         if (targetIdx >= 0) {
           listState.scrollToItem(targetIdx)
         }
+      }
+    }
+    LaunchedEffect(visible, drawerEntries) {
+      if (visible && drawerEntries.isNotEmpty()) {
+        snapshotFlow { scrubLetterState.value }
+          .distinctUntilChanged()
+          .collect { letter ->
+            if (letter != null) {
+              val targetIdx = resolveNearestIndex(letter)
+              if (targetIdx >= 0) {
+                listState.scrollToItem(targetIdx)
+              }
+            }
+          }
       }
     }
 
@@ -272,13 +293,14 @@ fun AppListOverlay(
         }
       }
 
-    val activeLetter by remember(drawerEntries) {
-      derivedStateOf {
-        drawerEntries.getOrNull(listState.firstVisibleItemIndex)?.letter
+    LaunchedEffect(visible, drawerEntries) {
+      if (visible) {
+        snapshotFlow { drawerEntries.getOrNull(listState.firstVisibleItemIndex)?.letter }
+          .distinctUntilChanged()
+          .collect { letter ->
+            currentOnFirstVisibleLetterChanged(letter)
+          }
       }
-    }
-    LaunchedEffect(activeLetter) {
-      onFirstVisibleLetterChanged(activeLetter)
     }
 
     var activeActionApp by remember { mutableStateOf<InstalledApp?>(null) }
@@ -324,17 +346,40 @@ fun AppListOverlay(
         }
       }
 
+    val closeDragPx = with(density) { 48.dp.toPx() }
+    val closeFlingPx = with(density) { 420.dp.toPx() }
     Box(
       modifier =
         Modifier.fillMaxSize()
           .then(if (scrimBrush != null) Modifier.background(scrimBrush) else Modifier)
-          .pointerInput(Unit) {
-            var dragSum = 0f
-            detectHorizontalDragGestures(
-              onDragStart = { dragSum = 0f },
-              onHorizontalDrag = { _, dragAmount -> dragSum += dragAmount },
-              onDragEnd = { if (abs(dragSum) > 85f) onClose() },
-            )
+          .pointerInput(closeDragPx, closeFlingPx) {
+            val velocityTracker = VelocityTracker()
+            awaitEachGesture {
+              val down = awaitFirstDown(requireUnconsumed = false)
+              velocityTracker.resetTracking()
+              velocityTracker.addPosition(down.uptimeMillis, down.position)
+              var totalDx = 0f
+              var totalDy = 0f
+              while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                if (!change.pressed) {
+                  val vx = velocityTracker.calculateVelocity().x
+                  if (abs(totalDx) > 18f && abs(totalDx) > abs(totalDy) * 1.2f && abs(vx) >= closeFlingPx) {
+                    currentOnClose()
+                  }
+                  break
+                }
+                totalDx += change.position.x - change.previousPosition.x
+                totalDy += change.position.y - change.previousPosition.y
+                if (abs(totalDx) > closeDragPx && abs(totalDx) > abs(totalDy) * 1.35f) {
+                  change.consume()
+                  currentOnClose()
+                  break
+                }
+              }
+            }
           }
           .systemBarsPadding()
           .testTag("app_list_overlay")
@@ -1022,9 +1067,9 @@ private fun AppListIcon(
     app.customIconUri != null -> {
       val imageModel =
         remember(app.key, app.customIconUri, iconCacheVersion) {
-          val file = File(app.customIconUri)
+          val data: Any = if (app.customIconUri.startsWith("/")) File(app.customIconUri) else app.customIconUri
           ImageRequest.Builder(context)
-            .data(if (file.exists()) file else app.customIconUri)
+            .data(data)
             .memoryCacheKey("custom_icon_${app.key}_${app.customIconUri}_$iconCacheVersion")
             .crossfade(true)
             .build()
@@ -1469,9 +1514,11 @@ fun AppIconCustomizerDialog(
 
   val cropUri = pendingCropUri
   if (cropUri != null && onSaveCroppedIcon != null) {
-    CustomIconCropDialog(
-      app = app,
+    ImageCropDialog(
+      title = "Crop & Frame Icon",
+      subtitle = "Drag to position • Slider to zoom inside icon shape",
       imageUri = cropUri,
+      targetShape = resolveWidgetShape(app.customIconShape ?: WidgetShape.ROUNDED, 18f),
       onApply = { offX, offY, zoom ->
         onSaveCroppedIcon(app, cropUri, offX, offY, zoom)
         pendingCropUri = null
@@ -1480,176 +1527,6 @@ fun AppIconCustomizerDialog(
       onCancel = { pendingCropUri = null },
     )
   }
-}
-
-@Composable
-private fun CustomIconCropDialog(
-  app: InstalledApp,
-  imageUri: android.net.Uri,
-  onApply: (offsetXFraction: Float, offsetYFraction: Float, zoomScale: Float) -> Unit,
-  onCancel: () -> Unit,
-) {
-  val context = LocalContext.current
-  val density = LocalDensity.current
-  var previewBitmap by remember(imageUri) { mutableStateOf<Bitmap?>(null) }
-  var loadFailed by remember(imageUri) { mutableStateOf(false) }
-
-  LaunchedEffect(imageUri) {
-    val bmp =
-      withContext(Dispatchers.IO) {
-        runCatching {
-          val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-          context.contentResolver.openInputStream(imageUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-          val maxD = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
-          var sample = 1
-          while (maxD / sample > 768) sample *= 2
-          context.contentResolver.openInputStream(imageUri)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-          }
-        }.getOrNull()
-      }
-    previewBitmap = bmp
-    loadFailed = (bmp == null)
-  }
-
-  var zoomScale by remember(imageUri) { mutableFloatStateOf(1.1f) }
-  var offsetXFraction by remember(imageUri) { mutableFloatStateOf(0f) }
-  var offsetYFraction by remember(imageUri) { mutableFloatStateOf(0f) }
-
-  val targetShape = resolveWidgetShape(app.customIconShape ?: WidgetShape.ROUNDED, 18f)
-  val boxSizeDp = 216.dp
-  val boxSizePx = with(density) { boxSizeDp.toPx() }
-
-  AlertDialog(
-    onDismissRequest = onCancel,
-    modifier = Modifier.testTag("custom_icon_crop_dialog"),
-    title = {
-      Column {
-        Text("Crop & Frame Icon")
-        Text(
-          "Drag to position • Pinch slider to zoom inside icon shape",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-    },
-    text = {
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Box(
-          contentAlignment = Alignment.Center,
-          modifier =
-            Modifier.size(boxSizeDp)
-              .clip(targetShape)
-              .background(MaterialTheme.colorScheme.surfaceVariant)
-              .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f), targetShape)
-              .pointerInput(imageUri, boxSizePx) {
-                detectDragGestures { change, dragAmount ->
-                  change.consume()
-                  val bmp = previewBitmap ?: return@detectDragGestures
-                  val srcW = bmp.width.toFloat().coerceAtLeast(1f)
-                  val srcH = bmp.height.toFloat().coerceAtLeast(1f)
-                  val baseScale = maxOf(boxSizePx / srcW, boxSizePx / srcH) * zoomScale.coerceIn(1f, 4f)
-                  val drawnW = srcW * baseScale
-                  val drawnH = srcH * baseScale
-                  val maxShiftX = ((drawnW - boxSizePx) / 2f).coerceAtLeast(1f)
-                  val maxShiftY = ((drawnH - boxSizePx) / 2f).coerceAtLeast(1f)
-                  offsetXFraction = (offsetXFraction + dragAmount.x / maxShiftX).coerceIn(-1f, 1f)
-                  offsetYFraction = (offsetYFraction + dragAmount.y / maxShiftY).coerceIn(-1f, 1f)
-                }
-              },
-        ) {
-          val bmp = previewBitmap
-          if (bmp != null) {
-            val imgBmp = remember(bmp) { bmp.asImageBitmap() }
-            Canvas(modifier = Modifier.fillMaxSize()) {
-              val srcW = bmp.width.toFloat().coerceAtLeast(1f)
-              val srcH = bmp.height.toFloat().coerceAtLeast(1f)
-              val baseScale = maxOf(size.width / srcW, size.height / srcH) * zoomScale.coerceIn(1f, 4f)
-              val drawnW = srcW * baseScale
-              val drawnH = srcH * baseScale
-              val maxShiftX = ((drawnW - size.width) / 2f).coerceAtLeast(0f)
-              val maxShiftY = ((drawnH - size.height) / 2f).coerceAtLeast(0f)
-              val left = (size.width - drawnW) / 2f + (offsetXFraction.coerceIn(-1f, 1f) * maxShiftX)
-              val top = (size.height - drawnH) / 2f + (offsetYFraction.coerceIn(-1f, 1f) * maxShiftY)
-              drawImage(
-                image = imgBmp,
-                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                dstSize = IntSize(drawnW.roundToInt().coerceAtLeast(1), drawnH.roundToInt().coerceAtLeast(1)),
-                filterQuality = FilterQuality.High,
-              )
-              // Center alignment guides
-              drawLine(
-                color = Color.White.copy(alpha = 0.28f),
-                start = Offset(size.width / 2f, 0f),
-                end = Offset(size.width / 2f, size.height),
-                strokeWidth = 1.5f,
-              )
-              drawLine(
-                color = Color.White.copy(alpha = 0.28f),
-                start = Offset(0f, size.height / 2f),
-                end = Offset(size.width, size.height / 2f),
-                strokeWidth = 1.5f,
-              )
-            }
-          } else if (loadFailed) {
-            Text(
-              "Unable to decode image",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.error,
-              textAlign = TextAlign.Center,
-            )
-          } else {
-            CircularProgressIndicator(modifier = Modifier.size(28.dp))
-          }
-        }
-
-        Column(modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text("Zoom", style = MaterialTheme.typography.labelMedium)
-            Text("${"%.1f".format(zoomScale)}x", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-          }
-          Slider(
-            value = zoomScale,
-            onValueChange = { zoomScale = it },
-            valueRange = 1f..4f,
-            modifier = Modifier.testTag("crop_zoom_slider"),
-          )
-        }
-      }
-    },
-    confirmButton = {
-      Button(
-        enabled = !loadFailed,
-        onClick = { onApply(offsetXFraction, offsetYFraction, zoomScale) },
-        modifier = Modifier.testTag("crop_apply_btn"),
-      ) {
-        Text("Apply")
-      }
-    },
-    dismissButton = {
-      Row {
-        TextButton(
-          onClick = {
-            zoomScale = 1f
-            offsetXFraction = 0f
-            offsetYFraction = 0f
-          }
-        ) {
-          Text("Reset")
-        }
-        TextButton(onClick = onCancel) {
-          Text("Cancel")
-        }
-      }
-    },
-  )
 }
 
 @Composable

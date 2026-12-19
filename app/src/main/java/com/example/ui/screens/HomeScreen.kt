@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -146,7 +147,28 @@ fun HomeScreen(
   var activeListLetter by remember { mutableStateOf<String?>(null) }
 
   val edgeTriggerWidthPx = with(density) { 80.dp.toPx() }
-  val inwardSwipeThresholdPx = with(density) { 36.dp.toPx() }
+  val inwardSwipeThresholdPx = with(density) { 32.dp.toPx() }
+  val flingVelocityThresholdPx = with(density) { 420.dp.toPx() }
+
+  var leftClosetArmed by remember { mutableStateOf(false) }
+  LaunchedEffect(leftClosetArmed) {
+    if (leftClosetArmed) {
+      delay(3500L)
+      leftClosetArmed = false
+    }
+  }
+  LaunchedEffect(state.isFoldersDrawerOpen, state.isAppListOpen) {
+    if (state.isFoldersDrawerOpen || state.isAppListOpen) {
+      leftClosetArmed = false
+    }
+  }
+
+  val currentIsAppListOpen by rememberUpdatedState(state.isAppListOpen)
+  val currentIsFoldersDrawerOpen by rememberUpdatedState(state.isFoldersDrawerOpen)
+  val currentHomeWidgets by rememberUpdatedState(state.homeWidgets)
+  val currentLeftClosetArmed by rememberUpdatedState(leftClosetArmed)
+  val currentContainerWidthPx by rememberUpdatedState(containerWidthPx)
+  val currentContainerHeightPx by rememberUpdatedState(containerHeightPx)
 
   val activeAccentColor = state.settings.clock.accentColorArgb.toComposeColor()
 
@@ -166,6 +188,10 @@ fun HomeScreen(
     remember(singleTapBoundApp?.key, singleTapBoundApp?.customIconKey, singleTapBoundApp?.customIconUri, state.iconCacheVersion) {
       singleTapBoundApp?.let { viewModel.getCachedAppIcon(it) }
     }
+  val floatingButtonCustomImage =
+    remember(state.settings.floatingButton.customImagePath) {
+      viewModel.getCachedFloatingButtonImage(state.settings.floatingButton.customImagePath)
+    }
 
   Box(
     modifier =
@@ -175,56 +201,74 @@ fun HomeScreen(
           containerWidthPx = it.width
           containerHeightPx = it.height
         }
-        .pointerInput(state.isAppListOpen, state.isFoldersDrawerOpen, state.homeWidgets, containerWidthPx, containerHeightPx) {
-          if (!state.isAppListOpen && !state.isFoldersDrawerOpen && containerWidthPx > 0 && containerHeightPx > 0) {
-            awaitEachGesture {
-              val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
-              val marginPx = with(density) { 10.dp.toPx() }
-              val topMinPx = with(density) { 48.dp.toPx() }
-              val bottomPadPx = with(density) { 24.dp.toPx() }
-              val touchedInsideHomeWidget =
-                state.homeWidgets.any { w ->
-                  val wPx = (w.widthFraction.coerceIn(0.32f, 0.94f) * containerWidthPx)
-                  val hPx = with(density) { w.heightDp.coerceIn(78f, 340f).dp.toPx() }
-                  val maxLeft = (containerWidthPx - wPx - marginPx).coerceAtLeast(marginPx)
-                  val maxTop = (containerHeightPx - hPx - bottomPadPx).coerceAtLeast(topMinPx)
-                  val xPx = (w.xFraction * containerWidthPx - wPx / 2f).coerceIn(marginPx, maxLeft)
-                  val yPx = (w.yFraction * containerHeightPx - hPx / 2f).coerceIn(topMinPx, maxTop)
-                  down.position.x in xPx..(xPx + wPx) && down.position.y in yPx..(yPx + hPx)
-                }
-              if (touchedInsideHomeWidget) return@awaitEachGesture
+        .pointerInput(edgeTriggerWidthPx, inwardSwipeThresholdPx, flingVelocityThresholdPx) {
+          val velocityTracker = VelocityTracker()
+          val marginPx = with(density) { 10.dp.toPx() }
+          val topMinPx = with(density) { 48.dp.toPx() }
+          val bottomPadPx = with(density) { 24.dp.toPx() }
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+            val cw = currentContainerWidthPx
+            val ch = currentContainerHeightPx
+            if (currentIsAppListOpen || currentIsFoldersDrawerOpen || cw <= 0 || ch <= 0) {
+              return@awaitEachGesture
+            }
+            val touchedInsideHomeWidget =
+              currentHomeWidgets.any { w ->
+                val wPx = (w.widthFraction.coerceIn(0.32f, 0.94f) * cw)
+                val hPx = with(density) { w.heightDp.coerceIn(78f, 340f).dp.toPx() }
+                val maxLeft = (cw - wPx - marginPx).coerceAtLeast(marginPx)
+                val maxTop = (ch - hPx - bottomPadPx).coerceAtLeast(topMinPx)
+                val xPx = (w.xFraction * cw - wPx / 2f).coerceIn(marginPx, maxLeft)
+                val yPx = (w.yFraction * ch - hPx / 2f).coerceIn(topMinPx, maxTop)
+                down.position.x in xPx..(xPx + wPx) && down.position.y in yPx..(yPx + hPx)
+              }
+            if (touchedInsideHomeWidget) return@awaitEachGesture
 
-              val startOnRightSide = down.position.x >= (containerWidthPx - edgeTriggerWidthPx)
-              val startOnLeftSide = down.position.x <= edgeTriggerWidthPx
-              var totalDx = 0f
-              var totalDy = 0f
-              while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Final)
-                val change = event.changes.firstOrNull() ?: break
-                if (!change.pressed) break
-                val dx = change.position.x - change.previousPosition.x
-                val dy = change.position.y - change.previousPosition.y
-                if (change.isConsumed && (dx != 0f || dy != 0f)) break
-                totalDx += dx
-                totalDy += dy
-                if (abs(totalDx) > abs(totalDy) && abs(totalDx) > inwardSwipeThresholdPx) {
-                  if (startOnRightSide && totalDx < -inwardSwipeThresholdPx) {
-                    change.consume()
+            val startOnRightSide = down.position.x >= (cw - edgeTriggerWidthPx)
+            val startOnLeftSide = down.position.x <= edgeTriggerWidthPx
+            velocityTracker.resetTracking()
+            velocityTracker.addPosition(down.uptimeMillis, down.position)
+            var totalDx = 0f
+            var totalDy = 0f
+            while (true) {
+              val event = awaitPointerEvent(PointerEventPass.Final)
+              val change = event.changes.firstOrNull { it.id == down.id } ?: break
+              velocityTracker.addPosition(change.uptimeMillis, change.position)
+              if (!change.pressed) {
+                val vx = velocityTracker.calculateVelocity().x
+                if (abs(totalDx) > abs(totalDy)) {
+                  if (totalDx < -18f && vx <= -flingVelocityThresholdPx) {
                     viewModel.openAppList()
-                    break
-                  } else if (startOnLeftSide && totalDx > inwardSwipeThresholdPx) {
-                    change.consume()
+                  } else if (currentLeftClosetArmed && totalDx > 18f && vx >= flingVelocityThresholdPx) {
+                    leftClosetArmed = false
                     viewModel.openFoldersDrawer()
-                    break
-                  } else if (totalDx < -(inwardSwipeThresholdPx * 1.6f)) {
-                    change.consume()
-                    viewModel.openAppList()
-                    break
-                  } else if (totalDx > (inwardSwipeThresholdPx * 1.6f)) {
-                    change.consume()
-                    viewModel.openFoldersDrawer()
-                    break
                   }
+                }
+                break
+              }
+              val dx = change.position.x - change.previousPosition.x
+              val dy = change.position.y - change.previousPosition.y
+              if (change.isConsumed && (dx != 0f || dy != 0f)) break
+              totalDx += dx
+              totalDy += dy
+              if (abs(totalDx) > abs(totalDy) * 1.15f) {
+                // Right wing: direct edge swipe (NO preliminary tap required)
+                if (startOnRightSide && totalDx < -inwardSwipeThresholdPx) {
+                  change.consume()
+                  viewModel.openAppList()
+                  break
+                } else if (totalDx < -(inwardSwipeThresholdPx * 1.5f)) {
+                  change.consume()
+                  viewModel.openAppList()
+                  break
+                }
+                // Left wing: requires tapping the left handle first to arm, then swiping right
+                if (currentLeftClosetArmed && (startOnLeftSide && totalDx > inwardSwipeThresholdPx || totalDx > inwardSwipeThresholdPx * 1.35f)) {
+                  change.consume()
+                  leftClosetArmed = false
+                  viewModel.openFoldersDrawer()
+                  break
                 }
               }
             }
@@ -429,68 +473,88 @@ fun HomeScreen(
         },
         onGestureTriggered = { slot -> viewModel.handleFloatingGesture(slot, activity) },
         singleTapIconBitmap = singleTapIconBitmap,
+        customImageBitmap = floatingButtonCustomImage,
       )
 
-      // 4b. Dedicated Left-Edge Widget Closet Trigger (tap or swipe right; yields around center-left widgets)
+      // 4b. Dedicated Left-Edge Widget Closet Trigger (tap first to arm, then swipe right)
       if (!state.homeArrangeMode) {
         val centerLeftBlocked =
           remember(state.homeWidgets) {
             state.homeWidgets.any { it.xFraction < 0.35f && it.yFraction in 0.36f..0.64f }
           }
         val handleAlignment = if (centerLeftBlocked) Alignment.TopStart else Alignment.CenterStart
-        Box(
-          contentAlignment = Alignment.CenterStart,
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
           modifier =
             Modifier.align(handleAlignment)
-              .then(if (centerLeftBlocked) Modifier.statusBarsPadding().padding(top = 96.dp) else Modifier)
-              .size(width = 48.dp, height = 104.dp)
-              .clickable(
-                onClickLabel = "Open Widget Closet",
-                onClick = { viewModel.openFoldersDrawer() },
-              )
-              .pointerInput(Unit) {
-                var swipeDx = 0f
-                detectHorizontalDragGestures(
-                  onDragStart = { swipeDx = 0f },
-                  onHorizontalDrag = { _, dragAmount -> swipeDx += dragAmount },
-                  onDragEnd = {
-                    if (swipeDx > 24f) viewModel.openFoldersDrawer()
-                  },
-                )
-              }
-              .padding(start = 4.dp)
-              .testTag("left_closet_handle"),
+              .then(if (centerLeftBlocked) Modifier.statusBarsPadding().padding(top = 96.dp) else Modifier),
         ) {
           Box(
+            contentAlignment = Alignment.CenterStart,
             modifier =
-              Modifier.width(4.dp)
-                .height(48.dp)
-                .clip(CircleShape)
-                .background(activeAccentColor.copy(alpha = 0.62f))
-                .border(0.5.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-          )
-        }
-
-        // 4c. Bottom-Start Quick Customize Entry Button
-        Surface(
-          onClick = { viewModel.navigateTo(LauncherRoute.Customize) },
-          shape = CircleShape,
-          color = Color(0x9A0D1119),
-          modifier =
-            Modifier.align(Alignment.BottomStart)
-              .navigationBarsPadding()
-              .padding(start = 18.dp, bottom = 20.dp)
-              .size(48.dp)
-              .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-              .testTag("home_customize_button"),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = Icons.Rounded.Tune,
-              contentDescription = "Open LAWNCHER Customize",
-              tint = Color.White,
-              modifier = Modifier.size(22.dp),
+              Modifier.size(width = 48.dp, height = 104.dp)
+                .clickable(
+                  onClickLabel = if (leftClosetArmed) "Swipe right to open Widget Closet" else "Arm Widget Closet swipe",
+                  onClick = { leftClosetArmed = !leftClosetArmed },
+                )
+                .pointerInput(Unit) {
+                  var swipeDx = 0f
+                  detectHorizontalDragGestures(
+                    onDragStart = { swipeDx = 0f },
+                    onHorizontalDrag = { _, dragAmount -> swipeDx += dragAmount },
+                    onDragEnd = {
+                      if (currentLeftClosetArmed && swipeDx > 24f) {
+                        leftClosetArmed = false
+                        viewModel.openFoldersDrawer()
+                      }
+                    },
+                  )
+                }
+                .padding(start = 4.dp)
+                .testTag("left_closet_handle"),
+          ) {
+            Box(
+              modifier =
+                Modifier.width(if (leftClosetArmed) 6.dp else 4.dp)
+                  .height(if (leftClosetArmed) 64.dp else 48.dp)
+                  .clip(CircleShape)
+                  .background(
+                    if (leftClosetArmed) activeAccentColor
+                    else activeAccentColor.copy(alpha = 0.62f)
+                  )
+                  .border(
+                    if (leftClosetArmed) 1.dp else 0.5.dp,
+                    Color.White.copy(alpha = if (leftClosetArmed) 0.85f else 0.35f),
+                    CircleShape,
+                  )
             )
+          }
+
+          AnimatedVisibility(
+            visible = leftClosetArmed,
+            enter = fadeIn(),
+            exit = fadeOut(),
+          ) {
+            Surface(
+              shape = CircleShape,
+              color = Color(0xE00C1018),
+              modifier =
+                Modifier.border(1.dp, activeAccentColor.copy(alpha = 0.65f), CircleShape)
+                  .testTag("left_closet_swipe_hint"),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              ) {
+                Text(
+                  text = "Swipe →",
+                  color = Color.White,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+            }
           }
         }
       }
@@ -607,6 +671,7 @@ fun HomeScreen(
       },
       onOpenFoldersStudio = { viewModel.navigateTo(LauncherRoute.CustomizeSection(CustomizeSectionId.APP_FOLDERS)) },
       onOpenWidgetsStudio = { viewModel.navigateTo(LauncherRoute.CustomizeSection(CustomizeSectionId.WIDGETS)) },
+      onOpenCustomize = { viewModel.navigateTo(LauncherRoute.Customize) },
       onClose = viewModel::closeFoldersDrawer,
     )
 

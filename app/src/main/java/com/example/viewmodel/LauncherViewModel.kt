@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -143,6 +144,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private var cachedSecretTemplate: List<GesturePoint> = emptyList()
   private var cachedSecretType: SecretGestureType = SecretGestureType.LETTER
   private var cachedRecoveryHash: String? = null
+  @Volatile private var cachedFloatingBtnPath: String? = null
+  @Volatile private var cachedFloatingBtnBitmap: androidx.compose.ui.graphics.ImageBitmap? = null
 
   var useExternalCustomizeActivity: Boolean = false
   private val _openCustomizeExternal = MutableSharedFlow<LauncherRoute>(extraBufferCapacity = 4)
@@ -152,14 +155,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   private val coreDataFlow =
     combine(
-      settingsRepo.settingsFlow.map { it to true }.onStart { emit(LauncherSettings() to false) },
-      appsRepo.appsFlow,
-      settingsRepo.themesFlow,
-      widgetHost.placedWidgetsFlow,
+      settingsRepo.settingsFlow.map { it to true }.onStart { emit(LauncherSettings() to false) }.distinctUntilChanged(),
+      appsRepo.appsFlow.distinctUntilChanged(),
+      settingsRepo.themesFlow.distinctUntilChanged(),
+      widgetHost.placedWidgetsFlow.distinctUntilChanged(),
       notifRepo.summaries,
     ) { (settings, loaded), allApps, themes, widgets, summaries ->
       CoreBundle(settings, loaded, allApps, themes, widgets, summaries)
-    }
+    }.distinctUntilChanged()
 
   private val usageSummariesFlow: Flow<List<AppUsageSummary>> =
     combine(appsRepo.appsFlow, usageBreaker.rulesFlow, _usageMinutesMap) { allApps, rules, usageMap ->
@@ -546,6 +549,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
   fun getCachedAppIcon(installedApp: InstalledApp) =
     appsRepo.getCachedIcon(installedApp, uiState.value.settings.appList.globalIconPackPackage)
+
+  fun getCachedFloatingButtonImage(path: String?): androidx.compose.ui.graphics.ImageBitmap? {
+    if (path.isNullOrBlank()) return null
+    if (path == cachedFloatingBtnPath) return cachedFloatingBtnBitmap
+    val bmp =
+      runCatching {
+        val file = File(path)
+        if (!file.exists()) return@runCatching null
+        BitmapFactory.decodeFile(path)?.asImageBitmap()
+      }.getOrNull()
+    cachedFloatingBtnPath = path
+    cachedFloatingBtnBitmap = bmp
+    return bmp
+  }
 
   suspend fun loadShortcutsForApp(packageName: String) = appsRepo.loadShortcutsForApp(packageName)
 
@@ -1003,6 +1020,68 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       } else {
         _statusMessage.value = "Could not process selected icon image."
       }
+    }
+  }
+
+  fun saveCroppedFloatingButtonImage(
+    uri: Uri,
+    offsetXFraction: Float,
+    offsetYFraction: Float,
+    zoomScale: Float,
+  ) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val savedPath =
+        runCatching {
+          val decoded = decodeOrientedBitmapFromUri(uri, maxDim = 1024) ?: return@runCatching null
+          val outSize = 256
+          val target = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
+          val canvas = Canvas(target)
+          val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+          val srcW = decoded.width.toFloat()
+          val srcH = decoded.height.toFloat()
+          val baseScale = maxOf(outSize / srcW, outSize / srcH) * zoomScale.coerceIn(1f, 4f)
+          val drawnW = srcW * baseScale
+          val drawnH = srcH * baseScale
+
+          val maxShiftX = ((drawnW - outSize) / 2f).coerceAtLeast(0f)
+          val maxShiftY = ((drawnH - outSize) / 2f).coerceAtLeast(0f)
+          val left = (outSize - drawnW) / 2f + (offsetXFraction.coerceIn(-1f, 1f) * maxShiftX)
+          val top = (outSize - drawnH) / 2f + (offsetYFraction.coerceIn(-1f, 1f) * maxShiftY)
+
+          val dstRect = android.graphics.RectF(left, top, left + drawnW, top + drawnH)
+          canvas.drawBitmap(decoded, null, dstRect, paint)
+          decoded.recycle()
+
+          app.filesDir
+            .listFiles { f -> f.name.startsWith("floating_btn_") && f.name.endsWith(".png") }
+            ?.forEach { it.delete() }
+          val dest = File(app.filesDir, "floating_btn_${System.currentTimeMillis()}.png")
+          dest.outputStream().use { out ->
+            target.compress(Bitmap.CompressFormat.PNG, 95, out)
+          }
+          cachedFloatingBtnPath = dest.absolutePath
+          cachedFloatingBtnBitmap = target.asImageBitmap()
+          dest.absolutePath
+        }.getOrNull()
+      if (savedPath != null) {
+        settingsRepo.updateFloatingButton { it.copy(customImagePath = savedPath) }
+        _statusMessage.value = "Updated Quick Access button image."
+      } else {
+        _statusMessage.value = "Could not process selected image (JPG, PNG, or WebP)."
+      }
+    }
+  }
+
+  fun clearFloatingButtonCustomImage() {
+    viewModelScope.launch(Dispatchers.IO) {
+      app.filesDir
+        .listFiles { f -> f.name.startsWith("floating_btn_") && f.name.endsWith(".png") }
+        ?.forEach { it.delete() }
+      cachedFloatingBtnPath = null
+      cachedFloatingBtnBitmap = null
+      settingsRepo.updateFloatingButton { it.copy(customImagePath = null) }
+      _statusMessage.value = "Reset Quick Access button to default icon."
     }
   }
 

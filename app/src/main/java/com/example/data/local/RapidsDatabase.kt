@@ -260,7 +260,6 @@ abstract class RapidsDatabase : RoomDatabase() {
                 "rapids_launcher.db",
               )
               .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
-              .fallbackToDestructiveMigration(dropAllTables = true)
               .build()
               .also { instance = it }
         }

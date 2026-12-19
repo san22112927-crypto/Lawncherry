@@ -1,5 +1,9 @@
 package com.example.ui.screens.customize
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -31,6 +37,7 @@ import com.example.model.*
 import com.example.ui.components.AlphabetIndexBar
 import com.example.ui.components.AppIconCustomizerDialog
 import com.example.ui.components.DoodledGlyphCanvas
+import com.example.ui.components.ImageCropDialog
 import com.example.ui.components.defaultDoodleKeyForApp
 import com.example.ui.components.iconForFloatingAction
 import com.example.ui.theme.toComposeFontWeight
@@ -647,6 +654,19 @@ fun FloatingButtonSettingsScreen(
   val scope = rememberCoroutineScope()
   val cfg = state.settings.floatingButton
   var editingSlot by remember { mutableStateOf<FloatingGestureSlot?>(null) }
+  var pendingQuickAccessCropUri by remember { mutableStateOf<Uri?>(null) }
+
+  val photoPickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+      if (uri != null) {
+        pendingQuickAccessCropUri = uri
+      }
+    }
+
+  val customImageBitmap =
+    remember(cfg.customImagePath) {
+      viewModel.getCachedFloatingButtonImage(cfg.customImagePath)
+    }
 
   val previewShape =
     when (cfg.shape) {
@@ -696,6 +716,9 @@ fun FloatingButtonSettingsScreen(
                 bottom = ((1f - cfg.yFraction.coerceIn(0.1f, 0.9f)) * 60f).dp,
               )
               .size(cfg.sizeDp.coerceIn(48f, 76f).dp)
+              .graphicsLayer {
+                rotationZ = if (cfg.shape == ButtonShape.DIAMOND) 45f else 0f
+              }
               .clip(previewShape)
               .background(cfg.colorArgb.toComposeColor().copy(alpha = cfg.alpha.coerceIn(0.25f, 1f)))
               .then(
@@ -705,11 +728,29 @@ fun FloatingButtonSettingsScreen(
               ),
           contentAlignment = Alignment.Center,
         ) {
-          Icon(
-            imageVector = iconForFloatingAction(singleBinding.actionType),
-            contentDescription = "Floating shortcut preview",
-            tint = cfg.iconColorArgb.toComposeColor(),
-          )
+          if (customImageBitmap != null) {
+            Image(
+              bitmap = customImageBitmap,
+              contentDescription = "Custom Floating Quick Access image preview",
+              contentScale = ContentScale.Crop,
+              modifier =
+                Modifier.fillMaxSize()
+                  .graphicsLayer {
+                    rotationZ = if (cfg.shape == ButtonShape.DIAMOND) -45f else 0f
+                  }
+                  .testTag("floating_button_preview_custom_image"),
+            )
+          } else {
+            Icon(
+              imageVector = iconForFloatingAction(singleBinding.actionType),
+              contentDescription = "Floating shortcut preview",
+              tint = cfg.iconColorArgb.toComposeColor(),
+              modifier =
+                Modifier.graphicsLayer {
+                  rotationZ = if (cfg.shape == ButtonShape.DIAMOND) -45f else 0f
+                },
+            )
+          }
         }
       } else {
         Text(
@@ -758,6 +799,44 @@ fun FloatingButtonSettingsScreen(
           scope.launch { viewModel.settingsRepo.updateFloatingButton { it.copy(yFraction = v / 100f) } }
         },
       )
+    }
+
+    StudioCard(
+      title = "Custom Button Image",
+      subtitle = "Upload a JPG, PNG, or WebP photo, crop & zoom it inside the button shape, and keep it saved offline.",
+    ) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        FilledTonalButton(
+          onClick = {
+            photoPickerLauncher.launch(
+              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+          },
+          modifier = Modifier.weight(1f).testTag("floating_btn_pick_image_btn"),
+        ) {
+          Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(if (cfg.customImagePath != null) "Change Image" else "Upload Image")
+        }
+        if (cfg.customImagePath != null) {
+          OutlinedButton(
+            onClick = { viewModel.clearFloatingButtonCustomImage() },
+            modifier = Modifier.testTag("floating_btn_reset_image_btn"),
+          ) {
+            Text("Reset Icon")
+          }
+        }
+      }
+      if (cfg.customImagePath != null) {
+        Text(
+          text = "Custom cropped image active on the Home Quick Access button.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
     }
 
     StudioCard(
@@ -974,6 +1053,21 @@ fun FloatingButtonSettingsScreen(
       confirmButton = {
         TextButton(onClick = { editingSlot = null }) { Text("Close") }
       },
+    )
+  }
+
+  val cropUri = pendingQuickAccessCropUri
+  if (cropUri != null) {
+    ImageCropDialog(
+      title = "Crop Button Image",
+      subtitle = "Drag to position • Slider to zoom inside button shape",
+      imageUri = cropUri,
+      targetShape = previewShape,
+      onApply = { offX, offY, zoom ->
+        viewModel.saveCroppedFloatingButtonImage(cropUri, offX, offY, zoom)
+        pendingQuickAccessCropUri = null
+      },
+      onCancel = { pendingQuickAccessCropUri = null },
     )
   }
 }

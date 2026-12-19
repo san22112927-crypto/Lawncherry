@@ -91,4 +91,18 @@ class SettingsAndZenModeTest {
     assertFalse(manager.isAppRestricted(phoneApp, settings, now))
     assertFalse(manager.isZenCurrentlyEnforced(settings, now + 20 * 60_000L))
   }
+
+  @Test
+  fun floatingButtonCustomImagePath_persistsAndClears() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = RapidsDatabase.getInstance(context)
+    val repo = SettingsRepository(context, db.themePresetDao())
+
+    val samplePath = "/data/user/0/com.example/files/floating_btn_test.png"
+    repo.updateFloatingButton { it.copy(customImagePath = samplePath) }
+    assertEquals(samplePath, repo.settingsFlow.first().floatingButton.customImagePath)
+
+    repo.updateFloatingButton { it.copy(customImagePath = null) }
+    assertEquals(null, repo.settingsFlow.first().floatingButton.customImagePath)
+  }
 }

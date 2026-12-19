@@ -37,8 +37,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +52,8 @@ import com.example.model.*
 import com.example.ui.theme.toFontFamily
 import com.example.widget.RapidsAppWidgetHost
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LeftFoldersDrawer(
@@ -83,6 +87,7 @@ fun LeftFoldersDrawer(
   onCreateQuickFolder: (String) -> Unit,
   onOpenFoldersStudio: () -> Unit,
   onOpenWidgetsStudio: () -> Unit,
+  onOpenCustomize: () -> Unit = onOpenWidgetsStudio,
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -93,9 +98,11 @@ fun LeftFoldersDrawer(
     modifier = modifier,
   ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val appsByPkg = remember(allApps) { allApps.associateBy { it.packageName } }
     val fontFamily = font.toFontFamily()
     val accentColor = accentColorArgb.toComposeColor()
+    val currentOnClose by rememberUpdatedState(onClose)
 
     var rearrangeMode by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -103,9 +110,16 @@ fun LeftFoldersDrawer(
     var addToWallpaper by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
 
-    val providers =
-      remember(showAddDialog) {
-        if (showAddDialog) widgetHost.getInstalledProviders() else emptyList()
+    var cachedProviders by remember { mutableStateOf<List<AppWidgetProviderInfo>?>(null) }
+    val providers by
+      produceState<List<AppWidgetProviderInfo>>(initialValue = cachedProviders.orEmpty(), showAddDialog) {
+        if (showAddDialog && cachedProviders == null) {
+          val loaded = withContext(Dispatchers.IO) { widgetHost.getInstalledProviders() }
+          cachedProviders = loaded
+          value = loaded
+        } else {
+          value = cachedProviders.orEmpty()
+        }
       }
     var pendingWidgetId by remember { mutableIntStateOf(-1) }
     var pendingProvider by remember { mutableStateOf<AppWidgetProviderInfo?>(null) }
@@ -152,7 +166,9 @@ fun LeftFoldersDrawer(
     val visibleClosetFolders = remember(folders) { folders.filter { it.showInCloset } }
     val hasFeedItems = orderedWidgets.isNotEmpty() || visibleClosetFolders.isNotEmpty()
 
-    // Strict Vertical-Only Feed: any horizontal swipe left anywhere closes straight back to Wallpaper
+    // Strict Vertical-Only Feed: velocity-aware horizontal swipe left anywhere closes straight back to Wallpaper
+    val closeDragPx = with(density) { 48.dp.toPx() }
+    val closeFlingPx = with(density) { 420.dp.toPx() }
     Box(
       modifier =
         Modifier.fillMaxSize()
@@ -161,20 +177,30 @@ fun LeftFoldersDrawer(
               listOf(Color(0xEE07090F), Color(0xE00B1019), Color(0xD206080D))
             )
           )
-          .pointerInput(Unit) {
+          .pointerInput(closeDragPx, closeFlingPx) {
+            val velocityTracker = VelocityTracker()
             awaitEachGesture {
-              awaitFirstDown(requireUnconsumed = false)
+              val down = awaitFirstDown(requireUnconsumed = false)
+              velocityTracker.resetTracking()
+              velocityTracker.addPosition(down.uptimeMillis, down.position)
               var totalDx = 0f
               var totalDy = 0f
               while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Final)
-                val change = event.changes.firstOrNull() ?: break
-                if (!change.pressed) break
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                if (!change.pressed) {
+                  val vx = velocityTracker.calculateVelocity().x
+                  if (totalDx < -18f && abs(totalDx) > abs(totalDy) * 1.2f && vx <= -closeFlingPx) {
+                    currentOnClose()
+                  }
+                  break
+                }
                 totalDx += change.position.x - change.previousPosition.x
                 totalDy += change.position.y - change.previousPosition.y
-                if (totalDx < -72f && abs(totalDx) > abs(totalDy) * 1.2f) {
+                if (totalDx < -closeDragPx && abs(totalDx) > abs(totalDy) * 1.35f) {
                   change.consume()
-                  onClose()
+                  currentOnClose()
                   break
                 }
               }
@@ -184,13 +210,13 @@ fun LeftFoldersDrawer(
           .testTag("folders_drawer_overlay")
     ) {
       Column(modifier = Modifier.fillMaxSize()) {
-        // Spacious, strictly non-overlapping top header strip
+        // Upper header row with title, Customize entry, and Close button
         Row(
           modifier =
             Modifier.fillMaxWidth()
-              .padding(horizontal = 18.dp, vertical = 12.dp),
+              .padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 4.dp),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -205,7 +231,7 @@ fun LeftFoldersDrawer(
             Text(
               text =
                 if (rearrangeMode) "Tap arrows to reorder or adjust widget shape"
-                else "Scroll down for widgets & app clusters • Swipe left to home",
+                else "Swipe left anytime to return to wallpaper",
               color = Color(0xFF9CA3AF),
               fontSize = 11.sp,
               maxLines = 1,
@@ -213,42 +239,24 @@ fun LeftFoldersDrawer(
             )
           }
 
-          Surface(
-            shape = CircleShape,
-            color = accentColor.copy(alpha = 0.22f),
+          IconButton(
+            onClick = onOpenCustomize,
             modifier =
-              Modifier.height(40.dp)
-                .clip(CircleShape)
-                .border(1.dp, accentColor.copy(alpha = 0.50f), CircleShape)
-                .clickable {
-                  addDialogTab = 0
-                  showAddDialog = true
-                }
-                .testTag("left_panel_add_widget_btn"),
+              Modifier.size(48.dp)
+                .testTag("left_panel_customize_btn"),
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-              modifier = Modifier.padding(horizontal = 12.dp),
-            ) {
-              Icon(Icons.Rounded.Add, contentDescription = "Add widget or cluster", tint = Color.White, modifier = Modifier.size(18.dp))
-              Text("Add", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-          }
-
-          if (hasFeedItems) {
-            IconButton(
-              onClick = { rearrangeMode = !rearrangeMode },
+            Box(
+              contentAlignment = Alignment.Center,
               modifier =
-                Modifier.size(42.dp)
+                Modifier.size(40.dp)
                   .clip(CircleShape)
-                  .background(if (rearrangeMode) accentColor else Color.White.copy(alpha = 0.10f))
-                  .testTag("left_panel_rearrange_btn"),
+                  .background(accentColor.copy(alpha = 0.22f))
+                  .border(1.dp, accentColor.copy(alpha = 0.50f), CircleShape),
             ) {
               Icon(
-                imageVector = if (rearrangeMode) Icons.Rounded.Check else Icons.Rounded.Tune,
-                contentDescription = if (rearrangeMode) "Done editing widgets" else "Edit vertical widgets",
-                tint = if (rearrangeMode) Color(0xFF07090D) else Color.White,
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = "Open LAWNCHER Customize",
+                tint = Color.White,
                 modifier = Modifier.size(19.dp),
               )
             }
@@ -257,12 +265,84 @@ fun LeftFoldersDrawer(
           IconButton(
             onClick = onClose,
             modifier =
-              Modifier.size(42.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.10f))
+              Modifier.size(48.dp)
                 .testTag("close_folders_drawer_btn"),
           ) {
-            Icon(Icons.Rounded.Close, contentDescription = "Close widgets panel", tint = Color.White, modifier = Modifier.size(19.dp))
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier =
+                Modifier.size(40.dp)
+                  .clip(CircleShape)
+                  .background(Color.White.copy(alpha = 0.10f)),
+            ) {
+              Icon(
+                Icons.Rounded.Close,
+                contentDescription = "Close widgets panel",
+                tint = Color.White,
+                modifier = Modifier.size(19.dp),
+              )
+            }
+          }
+        }
+
+        // Action strip right below title for Add & Edit controls with generous touch targets
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Surface(
+            onClick = {
+              addDialogTab = 0
+              showAddDialog = true
+            },
+            shape = CircleShape,
+            color = accentColor.copy(alpha = 0.20f),
+            modifier =
+              Modifier.heightIn(min = 48.dp)
+                .border(1.dp, accentColor.copy(alpha = 0.48f), CircleShape)
+                .testTag("left_panel_add_widget_btn"),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+              Icon(Icons.Rounded.Add, contentDescription = "Add widget or cluster", tint = Color.White, modifier = Modifier.size(18.dp))
+              Text("Add", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+          }
+
+          if (hasFeedItems) {
+            Surface(
+              onClick = { rearrangeMode = !rearrangeMode },
+              shape = CircleShape,
+              color = if (rearrangeMode) accentColor else Color.White.copy(alpha = 0.10f),
+              modifier =
+                Modifier.heightIn(min = 48.dp)
+                  .testTag("left_panel_rearrange_btn"),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+              ) {
+                Icon(
+                  imageVector = if (rearrangeMode) Icons.Rounded.Check else Icons.Rounded.SwapVert,
+                  contentDescription = if (rearrangeMode) "Done editing widgets" else "Reorder widgets",
+                  tint = if (rearrangeMode) Color(0xFF07090D) else Color.White,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = if (rearrangeMode) "Done" else "Reorder",
+                  color = if (rearrangeMode) Color(0xFF07090D) else Color.White,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.Medium,
+                )
+              }
+            }
           }
         }
 
@@ -343,7 +423,7 @@ fun LeftFoldersDrawer(
             verticalArrangement = Arrangement.spacedBy(dashboardSettings.gridSpacingDp.coerceIn(6f, 22f).dp),
           ) {
             // 1. App Cluster Widgets (accessible app clusters right in the left closet)
-            items(visibleClosetFolders, key = { f -> "f_${f.id}" }) { folder ->
+            items(visibleClosetFolders, key = { f -> "f_${f.id}" }, contentType = { "folder" }) { folder ->
               val resolvedApps =
                 remember(folder.packages, allApps) {
                   folder.packages.mapNotNull { pkg -> appsByPkg[pkg] }
@@ -497,7 +577,7 @@ fun LeftFoldersDrawer(
             }
 
             // 2. Placed Android AppWidgets & Custom Widgets in Infinite Vertical Column
-            itemsIndexed(orderedWidgets, key = { _, w -> "w_${w.id}" }) { index, widget ->
+            itemsIndexed(orderedWidgets, key = { _, w -> "w_${w.id}" }, contentType = { _, _ -> "widget" }) { index, widget ->
               val contentHeight = widget.heightDp.coerceIn(116f, 320f)
               val cardShape = deckCardShape(widget.widgetShape, widget.cornerRadiusDp)
               val cardAlpha = (widget.alpha * dashboardSettings.cardAlpha).coerceIn(0.30f, 0.96f)

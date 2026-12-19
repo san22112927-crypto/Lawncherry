@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 class InstalledAppsRepository(
   private val context: Context,
@@ -152,7 +153,7 @@ class InstalledAppsRepository(
     return iconCache.get(app.key)
   }
 
-  private fun prewarmIcons(apps: List<RawAppRecord>) {
+  private suspend fun prewarmIcons(apps: List<RawAppRecord>) {
     // Stage 1: warm top 24 visible apps immediately and bump UI once so first drawer open is instant.
     var firstBatch = 0
     for (record in apps.take(24)) {
@@ -167,14 +168,22 @@ class InstalledAppsRepository(
       _iconCacheVersion.value = _iconCacheVersion.value + 1
     }
 
-    // Stage 2: warm remaining icons quietly in small batches to keep CPU & Binder contention minimal.
+    // Stage 2: warm remaining icons quietly in small batches with cooperative yields
+    // so mid-range SoCs (e.g. Snapdragon 720G) keep smooth frame delivery.
     var tailBatch = 0
-    for (record in apps.drop(24)) {
+    for ((idx, record) in apps.drop(24).withIndex()) {
       if (iconCache.get(record.key) == null) {
         loadIconSync(record.packageName, record.activityName)?.let { bmp ->
           iconCache.put(record.key, bmp)
           tailBatch++
         }
+      }
+      if ((idx + 1) % 8 == 0) {
+        if (tailBatch > 0) {
+          _iconCacheVersion.value = _iconCacheVersion.value + 1
+          tailBatch = 0
+        }
+        yield()
       }
     }
     if (tailBatch > 0) {

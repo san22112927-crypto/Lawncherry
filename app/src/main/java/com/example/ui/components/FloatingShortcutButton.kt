@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -70,6 +71,7 @@ fun FloatingShortcutButton(
   onGestureTriggered: (FloatingGestureSlot) -> Unit,
   modifier: Modifier = Modifier,
   singleTapIconBitmap: ImageBitmap? = null,
+  customImageBitmap: ImageBitmap? = null,
 ) {
   if (!settings.enabled || containerWidthPx <= 0 || containerHeightPx <= 0) return
 
@@ -349,7 +351,19 @@ fun FloatingShortcutButton(
       contentAlignment = Alignment.Center,
     ) {
       val singleBinding = settings.bindings[FloatingGestureSlot.SINGLE_TAP]
-      if (!repositionMode && singleBinding?.actionType == FloatingActionType.LAUNCH_APP && singleTapIconBitmap != null) {
+      if (!repositionMode && customImageBitmap != null) {
+        Image(
+          bitmap = customImageBitmap,
+          contentDescription = stringResource(R.string.home_floating_button_cd),
+          contentScale = ContentScale.Crop,
+          filterQuality = FilterQuality.High,
+          modifier =
+            Modifier.fillMaxSize()
+              .clip(buttonShape)
+              .rotate(if (settings.shape == ButtonShape.DIAMOND) -45f else 0f)
+              .testTag("floating_button_custom_image"),
+        )
+      } else if (!repositionMode && singleBinding?.actionType == FloatingActionType.LAUNCH_APP && singleTapIconBitmap != null) {
         Image(
           bitmap = singleTapIconBitmap,
           contentDescription = stringResource(R.string.home_floating_button_cd),

@@ -99,15 +99,33 @@ class ExampleRobolectricTest {
       composeRule.waitForIdle()
     }
 
-    // Swiping right from the left edge opens the strictly vertical Left Widgets & App Clusters feed
+    // Customize button is moved off the main wing into the upper left wing
+    composeRule.onAllNodesWithTag("home_customize_button").assertCountEquals(0)
+
+    // Bare swipe right without tapping the left handle must NOT open Left Widgets drawer
+    composeRule.onNodeWithTag("home_screen").performTouchInput { swipeRight() }
+    composeRule.mainClock.advanceTimeBy(300L)
+    composeRule.waitForIdle()
+    composeRule.onAllNodesWithTag("folders_drawer_overlay").assertCountEquals(0)
+
+    // Tap the left handle to arm it, verify hint appears, then swipe right to open Left Widgets & App Clusters feed
+    composeRule.onNodeWithTag("left_closet_handle").assertIsDisplayed().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("left_closet_swipe_hint").assertIsDisplayed()
     composeRule.onNodeWithTag("home_screen").performTouchInput { swipeRight() }
     composeRule.mainClock.advanceTimeBy(300L)
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("folders_drawer_overlay").assertIsDisplayed()
 
-    // Verify top header buttons do not overlap
+    // Verify Customize button is in the upper left wing and top header buttons do not overlap
+    composeRule.onNodeWithTag("left_panel_customize_btn").assertIsDisplayed()
+    val customizeBtnBounds = composeRule.onNodeWithTag("left_panel_customize_btn").getUnclippedBoundsInRoot()
     val addBtnBounds = composeRule.onNodeWithTag("left_panel_add_widget_btn").getUnclippedBoundsInRoot()
     val closeBtnBounds = composeRule.onNodeWithTag("close_folders_drawer_btn").getUnclippedBoundsInRoot()
+    assertTrue(
+      "Expected Customize (${customizeBtnBounds.right}) and Close (${closeBtnBounds.left}) header controls not to overlap",
+      customizeBtnBounds.right <= closeBtnBounds.left,
+    )
     assertTrue(
       "Expected Add (${addBtnBounds.right}) and Close (${closeBtnBounds.left}) header controls not to overlap",
       addBtnBounds.right <= closeBtnBounds.left,

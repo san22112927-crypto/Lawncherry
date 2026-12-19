@@ -103,6 +103,7 @@ class SettingsRepository(
     val FB_ANIMATE = booleanPreferencesKey("fb_animate")
     val FB_BINDINGS_JSON = stringPreferencesKey("fb_bindings_json")
     val FB_QUICK_SHORTCUTS_JSON = stringPreferencesKey("fb_quick_shortcuts_json")
+    val FB_CUSTOM_IMAGE_PATH = stringPreferencesKey("fb_custom_image_path")
 
     // Wallpaper
     val WALL_SOURCE = stringPreferencesKey("wall_source")
@@ -684,6 +685,11 @@ class SettingsRepository(
     prefs[Keys.FB_ANIMATE] = fb.animateInteractions
     prefs[Keys.FB_BINDINGS_JSON] = encodeBindings(fb.bindings)
     prefs[Keys.FB_QUICK_SHORTCUTS_JSON] = encodeQuickShortcuts(fb.quickShortcuts)
+    if (fb.customImagePath.isNullOrBlank()) {
+      prefs.remove(Keys.FB_CUSTOM_IMAGE_PATH)
+    } else {
+      prefs[Keys.FB_CUSTOM_IMAGE_PATH] = fb.customImagePath
+    }
   }
 
   private fun writeWallpaper(prefs: androidx.datastore.preferences.core.MutablePreferences, w: WallpaperSettings) {
@@ -831,6 +837,7 @@ class SettingsRepository(
       animateInteractions = prefs[Keys.FB_ANIMATE] ?: true,
       bindings = decodeBindings(prefs[Keys.FB_BINDINGS_JSON]),
       quickShortcuts = decodeQuickShortcuts(prefs[Keys.FB_QUICK_SHORTCUTS_JSON]),
+      customImagePath = prefs[Keys.FB_CUSTOM_IMAGE_PATH],
     )
 
   private fun mapWidgetDashboard(prefs: Preferences): WidgetDashboardSettings =

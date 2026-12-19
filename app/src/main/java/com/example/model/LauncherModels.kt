@@ -607,6 +607,7 @@ data class FloatingButtonSettings(
   val animateInteractions: Boolean = true,
   val bindings: Map<FloatingGestureSlot, FloatingGestureBinding> = defaultFloatingBindings(),
   val quickShortcuts: List<FloatingGestureBinding> = defaultQuickShortcuts(),
+  val customImagePath: String? = null,
 ) {
   companion object {
     fun defaultFloatingBindings(): Map<FloatingGestureSlot, FloatingGestureBinding> =
