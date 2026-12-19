@@ -43,6 +43,7 @@ import androidx.fragment.app.FragmentActivity
 import com.example.model.*
 import com.example.security.UsageBreakerManager
 import com.example.ui.components.*
+import com.example.ui.theme.LocalLawncherVisuals
 import com.example.viewmodel.CustomizeSectionId
 import com.example.viewmodel.LauncherRoute
 import com.example.viewmodel.LauncherUiState

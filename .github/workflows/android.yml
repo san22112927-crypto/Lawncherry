@@ -28,7 +28,7 @@ jobs:
       - name: Run JVM and Robolectric tests
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest | tee unit-test-build.log
+          ./gradlew :app:testDebugUnitTest 2>&1 | tee unit-test-build.log
 
       - name: Ensure debug keystore exists
         run: |
@@ -48,7 +48,7 @@ jobs:
       - name: Build Debug APK
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug | tee assemble-debug.log
+          ./gradlew :app:assembleDebug 2>&1 | tee assemble-debug.log
 
       - name: Package LAWNCHER-DEBUG-APK.apk
         if: success()
