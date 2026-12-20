@@ -26,6 +26,9 @@ import com.example.gesture.UnistrokeRecognizer
 import com.example.model.*
 import com.example.security.BiometricAuthHelper
 import com.example.security.UsageBreakerManager
+import com.example.ui.studio.ModularStudioConfig
+import com.example.ui.studio.SavedStudioPreset
+import com.example.ui.studio.StudioDesignSystems
 import com.example.util.LauncherLinks
 import java.io.File
 import java.net.HttpURLConnection
@@ -105,6 +108,9 @@ data class LauncherUiState(
   val zenBlockedApp: InstalledApp? = null,
   val usageGate: UsageGateState? = null,
   val settingsLoaded: Boolean = false,
+  val studioConfig: ModularStudioConfig = StudioDesignSystems.DefaultConfig,
+  val previousStudioConfig: ModularStudioConfig? = null,
+  val savedStudioPresets: List<SavedStudioPreset> = emptyList(),
 ) {
   val currentRoute: LauncherRoute get() = routeStack.lastOrNull() ?: LauncherRoute.Home
 }
@@ -139,6 +145,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
   private val _hasUsageStatsAccess = MutableStateFlow(usageBreaker.hasUsageStatsPermission())
   private val _isDefaultHome = MutableStateFlow(checkIsDefaultHome())
   private val _hasNotifAccess = MutableStateFlow(notifRepo.isNotificationAccessGranted())
+  private val _previousStudioConfig = MutableStateFlow<ModularStudioConfig?>(null)
 
   private val unlockedAppGraceTimestamps = mutableMapOf<String, Long>()
   private var cachedSecretTemplate: List<GesturePoint> = emptyList()
@@ -229,6 +236,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       DialogSystemBundle(zenBlocked, usageGate, isDefault, iconVer, updateStatus)
     }
 
+  private val studioBundleFlow =
+    combine(
+      settingsRepo.studioConfigFlow.distinctUntilChanged(),
+      _previousStudioConfig,
+      settingsRepo.savedStudioPresetsFlow.distinctUntilChanged(),
+    ) { cfg, prevCfg, presets ->
+      StudioBundle(cfg, prevCfg, presets)
+    }
+
   val uiState: StateFlow<LauncherUiState> =
     combine(
       combine(coreDataFlow, workspaceDataFlow, uiFlagsFlow) { core, workspace, flags ->
@@ -237,7 +253,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       combine(modeFlagsFlow, metaFlow, dialogsAndSystemFlow) { modes, meta, dialogs ->
         Triple(modes, meta, dialogs)
       },
-    ) { (core, workspace, flags), (modes, meta, dialogs) ->
+      studioBundleFlow,
+    ) { (core, workspace, flags), (modes, meta, dialogs), studio ->
       val visible = core.allApps.filter { !it.isHidden }
       val hidden = core.allApps.filter { it.isHidden }
       val homeOnly = core.widgets.filter { it.placementArea == WidgetPlacementArea.HOME_SCREEN }
@@ -275,8 +292,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         zenBlockedApp = dialogs.zenBlockedApp,
         usageGate = dialogs.usageGate,
         settingsLoaded = core.settingsLoaded,
+        studioConfig = studio.config,
+        previousStudioConfig = studio.previousConfig,
+        savedStudioPresets = studio.presets,
       )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState())
+
+  private data class StudioBundle(
+    val config: ModularStudioConfig,
+    val previousConfig: ModularStudioConfig?,
+    val presets: List<SavedStudioPreset>,
+  )
 
   private data class CoreBundle(
     val settings: LauncherSettings,
@@ -544,6 +570,83 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
       settingsRepo.applyTheme(alphaTheme, setOf(ThemeModuleType.ALPHABET, ThemeModuleType.WIDGET_GRID))
       settingsRepo.applyTheme(buttonTheme, setOf(ThemeModuleType.FLOATING_BUTTON, ThemeModuleType.MUSIC_PLAYER))
       _statusMessage.value = "Remixed ${clockTheme.name} + ${alphaTheme.name}"
+    }
+  }
+
+  fun applyStudioConfig(config: ModularStudioConfig, label: String? = null) {
+    val current = uiState.value.studioConfig
+    if (current != config) {
+      _previousStudioConfig.value = current
+    }
+    viewModelScope.launch {
+      settingsRepo.saveStudioConfig(config)
+      val name = label ?: StudioDesignSystems.findById(config.baseSystemId).name
+      _statusMessage.value = "Applied $name"
+    }
+  }
+
+  fun restorePreviousStudioConfig() {
+    val prev = _previousStudioConfig.value ?: return
+    val current = uiState.value.studioConfig
+    _previousStudioConfig.value = current
+    viewModelScope.launch {
+      settingsRepo.saveStudioConfig(prev)
+      _statusMessage.value = "Restored previous design"
+    }
+  }
+
+  fun resetStudioConfig() {
+    val current = uiState.value.studioConfig
+    _previousStudioConfig.value = current
+    viewModelScope.launch {
+      settingsRepo.resetStudioConfig()
+      _statusMessage.value = "Reset studio design to Obsidian Glass"
+    }
+  }
+
+  fun saveStudioPreset(name: String, description: String, config: ModularStudioConfig) {
+    val trimmed = name.trim().ifBlank { "Custom Preset" }
+    val newPreset = SavedStudioPreset(
+      id = "preset_${System.currentTimeMillis()}",
+      name = trimmed,
+      description = description.trim(),
+      updatedAtMillis = System.currentTimeMillis(),
+      config = config,
+    )
+    viewModelScope.launch {
+      settingsRepo.saveStudioPresets(listOf(newPreset) + uiState.value.savedStudioPresets)
+      _statusMessage.value = "Saved preset \"$trimmed\""
+    }
+  }
+
+  fun renameStudioPreset(id: String, newName: String) {
+    val trimmed = newName.trim()
+    if (trimmed.isBlank()) return
+    viewModelScope.launch {
+      val updated = uiState.value.savedStudioPresets.map {
+        if (it.id == id) it.copy(name = trimmed, updatedAtMillis = System.currentTimeMillis()) else it
+      }
+      settingsRepo.saveStudioPresets(updated)
+    }
+  }
+
+  fun duplicateStudioPreset(id: String) {
+    val source = uiState.value.savedStudioPresets.firstOrNull { it.id == id } ?: return
+    val copy = source.copy(
+      id = "preset_${System.currentTimeMillis()}",
+      name = "${source.name} Copy",
+      updatedAtMillis = System.currentTimeMillis(),
+    )
+    viewModelScope.launch {
+      settingsRepo.saveStudioPresets(listOf(copy) + uiState.value.savedStudioPresets)
+      _statusMessage.value = "Duplicated \"${source.name}\""
+    }
+  }
+
+  fun deleteStudioPreset(id: String) {
+    viewModelScope.launch {
+      settingsRepo.saveStudioPresets(uiState.value.savedStudioPresets.filterNot { it.id == id })
+      _statusMessage.value = "Deleted preset"
     }
   }
 

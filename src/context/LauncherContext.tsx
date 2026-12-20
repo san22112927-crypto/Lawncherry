@@ -8,7 +8,9 @@ import {
   DEFAULT_USAGE_RULES,
   DEFAULT_WIDGETS,
 } from '../data/defaultData';
+import { DEFAULT_STUDIO_CONFIG, getDesignSystemById, sanitizeStudioConfig } from '../data/designSystems';
 import { BUILT_IN_THEMES, createDefaultSettings, settingsToTheme } from '../data/themes';
+import { SavedStudioPreset, StudioConfig } from '../types/studio';
 import {
   AppFolder,
   AppNotificationSummary,
@@ -128,6 +130,17 @@ interface LauncherContextValue {
   timerRunning: boolean;
   toggleTimer: () => void;
   resetTimer: (minutes?: number) => void;
+  // Modular Studio Engine (Left Wing & Customization Studio)
+  studioConfig: StudioConfig;
+  previousStudioConfig: StudioConfig | null;
+  savedPresets: SavedStudioPreset[];
+  applyStudioConfig: (config: StudioConfig, toastMsg?: string) => void;
+  restorePreviousStudioConfig: () => void;
+  resetStudioConfig: () => void;
+  saveStudioPreset: (name: string, description: string, config?: StudioConfig) => SavedStudioPreset;
+  renameStudioPreset: (id: string, name: string, description?: string) => void;
+  duplicateStudioPreset: (id: string) => SavedStudioPreset | null;
+  deleteStudioPreset: (id: string) => void;
   // Reset all
   resetAllData: () => void;
 }
@@ -145,6 +158,9 @@ interface PersistedState {
   quickNote: string;
   secretTemplate: GesturePoint[] | null;
   pinHash: string | null;
+  studioConfig?: StudioConfig;
+  previousStudioConfig?: StudioConfig | null;
+  savedPresets?: SavedStudioPreset[];
 }
 
 function loadState(): Partial<PersistedState> {
@@ -215,6 +231,13 @@ export const LauncherProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
   const [secretTemplate, setSecretTemplate] = useState<GesturePoint[] | null>(initial.secretTemplate ?? null);
   const [pinHash, setPinHash] = useState<string | null>(initial.pinHash ?? null);
+  const [studioConfig, setStudioConfig] = useState<StudioConfig>(() =>
+    initial.studioConfig ? sanitizeStudioConfig(initial.studioConfig) : structuredClone(DEFAULT_STUDIO_CONFIG),
+  );
+  const [previousStudioConfig, setPreviousStudioConfig] = useState<StudioConfig | null>(() =>
+    initial.previousStudioConfig ? sanitizeStudioConfig(initial.previousStudioConfig) : null,
+  );
+  const [savedPresets, setSavedPresets] = useState<SavedStudioPreset[]>(() => initial.savedPresets ?? []);
 
   const [route, setRoute] = useState<ActiveRoute>('home');
   const [customizeSection, setCustomizeSection] = useState<CustomizeSectionId | null>(null);
@@ -263,12 +286,15 @@ export const LauncherProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         quickNote,
         secretTemplate,
         pinHash,
+        studioConfig,
+        previousStudioConfig,
+        savedPresets,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // storage quota exceeded, ignore gracefully
     }
-  }, [settings, customThemes, apps, folders, widgets, usageMinutes, usageRules, quickNote, secretTemplate, pinHash]);
+  }, [settings, customThemes, apps, folders, widgets, usageMinutes, usageRules, quickNote, secretTemplate, pinHash, studioConfig, previousStudioConfig, savedPresets]);
 
   // Ambient music playback timer
   useEffect(() => {
@@ -1038,6 +1064,99 @@ export const LauncherProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setTimerSecondsLeft(minutes * 60);
   }, []);
 
+  const applyStudioConfig = useCallback(
+    (next: StudioConfig, toastMsg?: string) => {
+      const sanitized = sanitizeStudioConfig(next);
+      setPreviousStudioConfig(structuredClone(studioConfig));
+      setStudioConfig(sanitized);
+      triggerHaptic(settings.general.hapticFeedback, 12);
+      showToast(toastMsg ?? `Applied ${getDesignSystemById(sanitized.baseSystemId).name}`);
+    },
+    [settings.general.hapticFeedback, showToast, studioConfig],
+  );
+
+  const restorePreviousStudioConfig = useCallback(() => {
+    if (!previousStudioConfig) {
+      showToast('No previous design to restore');
+      return;
+    }
+    const current = structuredClone(studioConfig);
+    setStudioConfig(structuredClone(previousStudioConfig));
+    setPreviousStudioConfig(current);
+    showToast('Restored previous design');
+  }, [previousStudioConfig, showToast, studioConfig]);
+
+  const resetStudioConfig = useCallback(() => {
+    setPreviousStudioConfig(structuredClone(studioConfig));
+    setStudioConfig(structuredClone(DEFAULT_STUDIO_CONFIG));
+    showToast('Reset design engine to Obsidian Glass');
+  }, [showToast, studioConfig]);
+
+  const saveStudioPreset = useCallback(
+    (name: string, description: string, config?: StudioConfig): SavedStudioPreset => {
+      const target = sanitizeStudioConfig(config ?? studioConfig);
+      const now = Date.now();
+      const preset: SavedStudioPreset = {
+        id: `preset_${now}_${Math.floor(Math.random() * 1000)}`,
+        name: name.trim() || 'Custom Preset',
+        description: description.trim() || `Based on ${getDesignSystemById(target.baseSystemId).name}`,
+        createdAt: now,
+        updatedAt: now,
+        config: structuredClone(target),
+      };
+      setSavedPresets((prev) => [preset, ...prev]);
+      showToast(`Saved preset "${preset.name}"`);
+      return preset;
+    },
+    [showToast, studioConfig],
+  );
+
+  const renameStudioPreset = useCallback(
+    (id: string, name: string, description?: string) => {
+      setSavedPresets((prev) =>
+        prev.map((p) =>
+          p.id === id
+            ? {
+                ...p,
+                name: name.trim() || p.name,
+                description: description !== undefined ? description.trim() : p.description,
+                updatedAt: Date.now(),
+              }
+            : p,
+        ),
+      );
+      showToast('Updated preset');
+    },
+    [showToast],
+  );
+
+  const duplicateStudioPreset = useCallback(
+    (id: string): SavedStudioPreset | null => {
+      const source = savedPresets.find((p) => p.id === id);
+      if (!source) return null;
+      const now = Date.now();
+      const copy: SavedStudioPreset = {
+        ...structuredClone(source),
+        id: `preset_${now}_${Math.floor(Math.random() * 1000)}`,
+        name: `${source.name} Copy`,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setSavedPresets((prev) => [copy, ...prev]);
+      showToast(`Duplicated "${source.name}"`);
+      return copy;
+    },
+    [savedPresets, showToast],
+  );
+
+  const deleteStudioPreset = useCallback(
+    (id: string) => {
+      setSavedPresets((prev) => prev.filter((p) => p.id !== id));
+      showToast('Deleted preset');
+    },
+    [showToast],
+  );
+
   const resetAllData = useCallback(() => {
     localStorage.removeItem(STORAGE_KEY);
     setSettings(createDefaultSettings());
@@ -1050,6 +1169,9 @@ export const LauncherProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setQuickNote('Ship calm interfaces. Protect deep focus blocks before noon.');
     setSecretTemplate(null);
     setPinHash(null);
+    setStudioConfig(structuredClone(DEFAULT_STUDIO_CONFIG));
+    setPreviousStudioConfig(null);
+    setSavedPresets([]);
     showToast('Reset LAWNCHER to defaults');
   }, [showToast]);
 
@@ -1132,6 +1254,16 @@ export const LauncherProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     timerRunning,
     toggleTimer,
     resetTimer,
+    studioConfig,
+    previousStudioConfig,
+    savedPresets,
+    applyStudioConfig,
+    restorePreviousStudioConfig,
+    resetStudioConfig,
+    saveStudioPreset,
+    renameStudioPreset,
+    duplicateStudioPreset,
+    deleteStudioPreset,
     resetAllData,
   };
 

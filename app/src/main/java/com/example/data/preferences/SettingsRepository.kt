@@ -13,6 +13,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.local.ThemePresetDao
 import com.example.data.local.ThemePresetEntity
 import com.example.model.*
+import com.example.ui.studio.ModularStudioCodec
+import com.example.ui.studio.ModularStudioConfig
+import com.example.ui.studio.SavedStudioPreset
+import com.example.ui.studio.StudioDesignSystems
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
@@ -194,10 +198,40 @@ class SettingsRepository(
     // Fast hidden-apps storage
     val HIDDEN_APP_KEYS = stringSetPreferencesKey("hidden_app_keys")
     val HIDDEN_MIGRATED = booleanPreferencesKey("hidden_apps_migrated_v1")
+
+    // Modular Left Wing & Customization Studio persistence (additive, zero Room migration)
+    val MODULAR_STUDIO_CONFIG_JSON = stringPreferencesKey("modular_studio_config_json")
+    val SAVED_STUDIO_PRESETS_JSON = stringPreferencesKey("saved_studio_presets_json")
   }
 
   val settingsFlow: Flow<LauncherSettings> =
     context.rapidsDataStore.data.map { prefs -> mapPreferences(prefs) }
+
+  val studioConfigFlow: Flow<ModularStudioConfig> =
+    context.rapidsDataStore.data.map { prefs ->
+      ModularStudioCodec.decodeConfig(prefs[Keys.MODULAR_STUDIO_CONFIG_JSON])
+    }
+
+  val savedStudioPresetsFlow: Flow<List<SavedStudioPreset>> =
+    context.rapidsDataStore.data.map { prefs ->
+      ModularStudioCodec.decodePresets(prefs[Keys.SAVED_STUDIO_PRESETS_JSON])
+    }
+
+  suspend fun saveStudioConfig(config: ModularStudioConfig) {
+    context.rapidsDataStore.edit { prefs ->
+      prefs[Keys.MODULAR_STUDIO_CONFIG_JSON] = ModularStudioCodec.encodeConfig(config)
+    }
+  }
+
+  suspend fun saveStudioPresets(presets: List<SavedStudioPreset>) {
+    context.rapidsDataStore.edit { prefs ->
+      prefs[Keys.SAVED_STUDIO_PRESETS_JSON] = ModularStudioCodec.encodePresets(presets)
+    }
+  }
+
+  suspend fun resetStudioConfig() {
+    saveStudioConfig(StudioDesignSystems.DefaultConfig)
+  }
 
   val builtInNoteFlow: Flow<String> =
     context.rapidsDataStore.data.map { prefs ->

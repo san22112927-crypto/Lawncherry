@@ -517,6 +517,7 @@ fun HomeScreen(
       font = state.settings.appList.font,
       accentColorArgb = visuals.accentColor.toArgb().toLong() and 0xFFFFFFFFL,
       iconCacheVersion = state.iconCacheVersion,
+      studioConfig = state.studioConfig,
       onGetCachedIcon = { appItem -> viewModel.getCachedAppIcon(appItem) },
       onLaunchApp = { appItem -> viewModel.launchAppWithChecks(appItem, activity) },
       onAddBuiltInWidget = { type, placeOnHome ->

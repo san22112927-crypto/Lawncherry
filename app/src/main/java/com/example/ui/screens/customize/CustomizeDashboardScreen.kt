@@ -37,12 +37,20 @@ import com.example.R
 import com.example.model.*
 import com.example.ui.components.HomeClockView
 import com.example.ui.components.WallpaperCanvas
+import com.example.ui.studio.*
 import com.example.ui.theme.toFontFamily
 import com.example.util.LauncherLinks
 import com.example.viewmodel.CustomizeSectionId
 import com.example.viewmodel.LauncherUiState
 import com.example.viewmodel.LauncherViewModel
 import kotlinx.coroutines.launch
+
+private enum class ModularStudioTab(val label: String) {
+  DESIGNS("20 Designs"),
+  MIX("Mix & Edit"),
+  PRESETS("Presets"),
+  SETTINGS("Launcher Settings"),
+}
 
 private enum class StudioCategory(val label: String) {
   ALL("All"),
@@ -76,6 +84,11 @@ fun CustomizeDashboardScreen(
   val s = state.settings
   val activeThemeName = state.themes.firstOrNull { it.id == s.activeThemeId }?.name ?: "Custom Mix"
   var selectedCategory by remember { mutableStateOf(StudioCategory.ALL) }
+  var activeTab by remember { mutableStateOf(ModularStudioTab.DESIGNS) }
+  var draftConfig by remember(state.studioConfig) { mutableStateOf(state.studioConfig) }
+  var compareMode by remember { mutableStateOf(false) }
+  val isDirty = draftConfig != state.studioConfig
+  val activeSystemName = StudioDesignSystems.findById(draftConfig.baseSystemId).name
 
   val itemsList =
     remember(s, state.themes.size, state.folders.size, state.homeWidgets.size, state.closetWidgets.size, state.allApps.size, state.hiddenApps.size, state.hasNotificationAccess) {
@@ -256,9 +269,9 @@ fun CustomizeDashboardScreen(
             Column {
               Text(stringResource(R.string.customize_title), fontWeight = FontWeight.SemiBold)
               Text(
-                text = "LAWNCHER • $activeThemeName",
+                text = "LAWNCHER • $activeSystemName" + if (isDirty) " • Unsaved" else "",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isDirty) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -293,180 +306,352 @@ fun CustomizeDashboardScreen(
       val gridColumns = if (maxWidth >= 680.dp) 3 else 2
 
       LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize().testTag("customize_dashboard_grid"),
       ) {
-        item(key = "live_preview_stage") {
-          Box(modifier = Modifier.padding(bottom = 12.dp)) {
-            LiveMiniLauncherStage(
-              state = state,
-              onTapClock = { onSelectSection(CustomizeSectionId.CLOCK_STUDIO) },
-              onTapFolders = { onSelectSection(CustomizeSectionId.APP_FOLDERS) },
-              onTapAppList = { onSelectSection(CustomizeSectionId.APP_LIST) },
-              onTapAlphabet = { onSelectSection(CustomizeSectionId.ALPHABET_NAV) },
-              onTapButton = { onSelectSection(CustomizeSectionId.FLOATING_BUTTON) },
-              onArrangeHome = { viewModel.setHomeArrangeMode(true) },
-            )
+        // 1. Live Studio Tab Switcher
+        item(key = "modular_studio_tabs") {
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            items(ModularStudioTab.entries, key = { it.name }) { tab ->
+              FilterChip(
+                selected = activeTab == tab,
+                onClick = { activeTab = tab },
+                label = {
+                  Text(
+                    if (tab == ModularStudioTab.PRESETS && state.savedStudioPresets.isNotEmpty()) "${tab.label} (${state.savedStudioPresets.size})"
+                    else tab.label,
+                    fontSize = 12.sp,
+                    fontWeight = if (activeTab == tab) FontWeight.Bold else FontWeight.Medium,
+                  )
+                },
+                shape = CircleShape,
+                modifier = Modifier.testTag("studio_tab_${tab.name}"),
+              )
+            }
           }
         }
 
-        item(key = "theme_showcase_strip") {
-          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column {
+        // 2. Live Preview + Before/After Compare for Left Wing Studio
+        if (activeTab != ModularStudioTab.SETTINGS) {
+          item(key = "studio_live_left_wing_preview") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
                 Text(
-                  text = "Theme Gallery",
+                  text = if (compareMode) "Before vs. After" else "Live Left Wing Preview",
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.primary,
                 )
-                Text(
-                  text = "Tap to preview live, or open all ${state.themes.size}",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                  onClick = { viewModel.shuffleModularVibe() },
-                  shape = CircleShape,
-                  contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                  modifier = Modifier.height(34.dp).testTag("remix_vibe_btn"),
-                ) {
-                  Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(15.dp))
-                  Spacer(Modifier.width(5.dp))
-                  Text("Remix", fontSize = 12.sp)
-                }
-                TextButton(
-                  onClick = { onSelectSection(CustomizeSectionId.THEME_STUDIO) },
-                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                  modifier = Modifier.height(34.dp),
-                ) {
-                  Text("All ${state.themes.size}", fontSize = 12.sp)
-                }
-              }
-            }
-
-            LazyRow(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              items(showcaseThemes, key = { it.id }) { theme ->
-                val isSelected = s.activeThemeId == theme.id
-                val accent = theme.accentColorArgb.toComposeColor()
-                val bgTone = theme.appList.backgroundColorArgb.toComposeColor()
-                Surface(
-                  shape = RoundedCornerShape(20.dp),
-                  color =
-                    if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainer,
-                  tonalElevation = if (isSelected) 4.dp else 1.dp,
-                  modifier =
-                    Modifier.width(126.dp)
-                      .clip(RoundedCornerShape(20.dp))
-                      .clickable {
-                        scope.launch {
-                          viewModel.settingsRepo.applyThemePaletteAndSurface(theme)
-                          viewModel.showStatus("Applied ${theme.name} (layout & clock preserved)")
-                        }
-                      },
-                ) {
-                  Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Box(
-                        modifier =
-                          Modifier.size(30.dp)
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(bgTone, accent))),
-                        contentAlignment = Alignment.Center,
-                      ) {
-                        Text(
-                          text = "10",
-                          fontFamily = theme.clock.font.toFontFamily(),
-                          fontSize = 11.sp,
-                          fontWeight = FontWeight.Bold,
-                          color = if (accent.luminance() > 0.55f) Color(0xFF0A0B0E) else Color.White,
-                        )
-                      }
-                      if (isSelected) {
-                        Icon(
-                          Icons.Rounded.CheckCircle,
-                          contentDescription = "Active theme",
-                          tint = MaterialTheme.colorScheme.primary,
-                          modifier = Modifier.size(16.dp),
-                        )
-                      }
-                    }
-                    Text(
-                      text = theme.name,
-                      style = MaterialTheme.typography.labelLarge,
-                      fontWeight = FontWeight.SemiBold,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                      text = theme.category,
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  FilterChip(
+                    selected = compareMode,
+                    onClick = { compareMode = !compareMode },
+                    label = { Text("Compare", fontSize = 11.sp) },
+                    shape = CircleShape,
+                  )
+                  OutlinedButton(
+                    onClick = {
+                      val pool = StudioDesignSystems.All
+                      draftConfig = ModularStudioConfig(
+                        baseSystemId = draftConfig.baseSystemId,
+                        background = pool.random().config.background,
+                        card = pool.random().config.card,
+                        typography = pool.random().config.typography,
+                        button = pool.random().config.button,
+                        navigation = pool.random().config.navigation,
+                        clock = pool.random().config.clock,
+                        widget = pool.random().config.widget,
+                        effects = pool.random().config.effects,
+                        shape = pool.random().config.shape,
+                      )
+                    },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp),
+                  ) {
+                    Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Remix", fontSize = 11.sp)
                   }
                 }
               }
-            }
 
-            LazyRow(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              items(StudioCategory.entries, key = { it.name }) { cat ->
-                FilterChip(
-                  selected = selectedCategory == cat,
-                  onClick = { selectedCategory = cat },
-                  label = { Text(cat.label) },
-                  shape = CircleShape,
+              if (compareMode) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                  StudioLeftWingPreviewCard(config = state.studioConfig, label = "CURRENT", modifier = Modifier.weight(1f))
+                  StudioLeftWingPreviewCard(config = draftConfig, label = "DRAFT", modifier = Modifier.weight(1f))
+                }
+              } else {
+                StudioLeftWingPreviewCard(
+                  config = draftConfig,
+                  label = if (isDirty) "STAGED PREVIEW" else "ACTIVE DESIGN",
+                  modifier = Modifier.fillMaxWidth(),
                 )
               }
             }
           }
         }
 
-        groupedSections.forEach { (category, groupItems) ->
-          item(key = "hdr_${category.name}") {
-            Text(
-              text = category.label,
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 2.dp),
-            )
-          }
-
-          val rows = groupItems.chunked(gridColumns)
-          items(rows, key = { row -> "grid_${category.name}_${row.first().sectionId.name}" }) { rowItems ->
-            Row(
+        // 3. Staged Apply / Cancel / Reset controls when draft differs from applied
+        if (isDirty) {
+          item(key = "studio_dirty_action_bar") {
+            Surface(
+              shape = RoundedCornerShape(18.dp),
+              color = MaterialTheme.colorScheme.primaryContainer,
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              rowItems.forEach { spec ->
-                PixelStudioGridTile(
-                  spec = spec,
-                  onClick = { onSelectSection(spec.sectionId) },
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                OutlinedButton(
+                  onClick = { draftConfig = state.studioConfig },
+                  shape = CircleShape,
                   modifier = Modifier.weight(1f),
+                ) {
+                  Text("Cancel", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                  onClick = { draftConfig = StudioDesignSystems.DefaultConfig },
+                  shape = CircleShape,
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Text("Reset", fontSize = 12.sp)
+                }
+                Button(
+                  onClick = { viewModel.applyStudioConfig(draftConfig) },
+                  shape = CircleShape,
+                  modifier = Modifier.weight(1.2f).testTag("studio_apply_btn"),
+                ) {
+                  Text("Apply", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+              }
+            }
+          }
+        }
+
+        when (activeTab) {
+          ModularStudioTab.DESIGNS -> {
+            item(key = "studio_20_designs_gallery") {
+              StudioDesignsGallerySection(
+                draftConfig = draftConfig,
+                onSelectPreview = { sys -> draftConfig = sys.config },
+                onApplyNow = { sys ->
+                  draftConfig = sys.config
+                  viewModel.applyStudioConfig(sys.config, sys.name)
+                },
+              )
+            }
+          }
+          ModularStudioTab.MIX -> {
+            item(key = "studio_mix_inspector") {
+              StudioMixInspectorSection(
+                draftConfig = draftConfig,
+                onUpdateDraft = { draftConfig = it },
+              )
+            }
+          }
+          ModularStudioTab.PRESETS -> {
+            item(key = "studio_presets_manager") {
+              StudioPresetsSection(
+                draftConfig = draftConfig,
+                presets = state.savedStudioPresets,
+                canRestorePrevious = state.previousStudioConfig != null,
+                onSavePreset = { n, d -> viewModel.saveStudioPreset(n, d, draftConfig) },
+                onStagePreset = { p ->
+                  draftConfig = p.config
+                  activeTab = ModularStudioTab.MIX
+                },
+                onApplyPreset = { p ->
+                  draftConfig = p.config
+                  viewModel.applyStudioConfig(p.config, p.name)
+                },
+                onDuplicatePreset = { id -> viewModel.duplicateStudioPreset(id) },
+                onDeletePreset = { id -> viewModel.deleteStudioPreset(id) },
+                onRestorePrevious = { viewModel.restorePreviousStudioConfig() },
+              )
+            }
+          }
+          ModularStudioTab.SETTINGS -> {
+            item(key = "live_preview_stage") {
+              Box(modifier = Modifier.padding(bottom = 12.dp)) {
+                LiveMiniLauncherStage(
+                  state = state,
+                  onTapClock = { onSelectSection(CustomizeSectionId.CLOCK_STUDIO) },
+                  onTapFolders = { onSelectSection(CustomizeSectionId.APP_FOLDERS) },
+                  onTapAppList = { onSelectSection(CustomizeSectionId.APP_LIST) },
+                  onTapAlphabet = { onSelectSection(CustomizeSectionId.ALPHABET_NAV) },
+                  onTapButton = { onSelectSection(CustomizeSectionId.FLOATING_BUTTON) },
+                  onArrangeHome = { viewModel.setHomeArrangeMode(true) },
                 )
               }
-              repeat((gridColumns - rowItems.size).coerceAtLeast(0)) {
-                Spacer(Modifier.weight(1f))
+            }
+          }
+        }
+
+        if (activeTab == ModularStudioTab.SETTINGS) {
+          item(key = "theme_showcase_strip") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column {
+                  Text(
+                    text = "Theme Gallery",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                  Text(
+                    text = "Tap to preview live, or open all ${state.themes.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  FilledTonalButton(
+                    onClick = { viewModel.shuffleModularVibe() },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp).testTag("remix_vibe_btn"),
+                  ) {
+                    Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Remix", fontSize = 12.sp)
+                  }
+                  TextButton(
+                    onClick = { onSelectSection(CustomizeSectionId.THEME_STUDIO) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.height(34.dp),
+                  ) {
+                    Text("All ${state.themes.size}", fontSize = 12.sp)
+                  }
+                }
+              }
+
+              LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                items(showcaseThemes, key = { it.id }) { theme ->
+                  val isSelected = s.activeThemeId == theme.id
+                  val accent = theme.accentColorArgb.toComposeColor()
+                  val bgTone = theme.appList.backgroundColorArgb.toComposeColor()
+                  Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color =
+                      if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                      else MaterialTheme.colorScheme.surfaceContainer,
+                    tonalElevation = if (isSelected) 4.dp else 1.dp,
+                    modifier =
+                      Modifier.width(126.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable {
+                          scope.launch {
+                            viewModel.settingsRepo.applyThemePaletteAndSurface(theme)
+                            viewModel.showStatus("Applied ${theme.name} (layout & clock preserved)")
+                          }
+                        },
+                  ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                      ) {
+                        Box(
+                          modifier =
+                            Modifier.size(30.dp)
+                              .clip(CircleShape)
+                              .background(Brush.linearGradient(listOf(bgTone, accent))),
+                          contentAlignment = Alignment.Center,
+                        ) {
+                          Text(
+                            text = "10",
+                            fontFamily = theme.clock.font.toFontFamily(),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (accent.luminance() > 0.55f) Color(0xFF0A0B0E) else Color.White,
+                          )
+                        }
+                        if (isSelected) {
+                          Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = "Active theme",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                          )
+                        }
+                      }
+                      Text(
+                        text = theme.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      Text(
+                        text = theme.category,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                }
+              }
+
+              LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                items(StudioCategory.entries, key = { it.name }) { cat ->
+                  FilterChip(
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    label = { Text(cat.label) },
+                    shape = CircleShape,
+                  )
+                }
+              }
+            }
+          }
+
+          groupedSections.forEach { (category, groupItems) ->
+            item(key = "hdr_${category.name}") {
+              Text(
+                text = category.label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 2.dp),
+              )
+            }
+
+            val rows = groupItems.chunked(gridColumns)
+            items(rows, key = { row -> "grid_${category.name}_${row.first().sectionId.name}" }) { rowItems ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                rowItems.forEach { spec ->
+                  PixelStudioGridTile(
+                    spec = spec,
+                    onClick = { onSelectSection(spec.sectionId) },
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+                repeat((gridColumns - rowItems.size).coerceAtLeast(0)) {
+                  Spacer(Modifier.weight(1f))
+                }
               }
             }
           }

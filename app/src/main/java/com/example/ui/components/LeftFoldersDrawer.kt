@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.model.*
-import com.example.ui.theme.LocalLawncherVisuals
+import com.example.ui.studio.*
 import com.example.ui.theme.toFontFamily
 import com.example.widget.RapidsAppWidgetHost
 import kotlin.math.abs
@@ -72,6 +72,7 @@ fun LeftFoldersDrawer(
   font: LauncherFont,
   accentColorArgb: Long,
   iconCacheVersion: Int,
+  studioConfig: ModularStudioConfig = StudioDesignSystems.DefaultConfig,
   onGetCachedIcon: (InstalledApp) -> ImageBitmap?,
   onLaunchApp: (InstalledApp) -> Unit,
   onAddBuiltInWidget: (WidgetType, Boolean) -> Unit,
@@ -92,18 +93,23 @@ fun LeftFoldersDrawer(
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val enterDur = studioConfig.effects.durationMs.coerceIn(0, 320)
   AnimatedVisibility(
     visible = visible,
-    enter = slideInHorizontally(tween(160)) { -it } + fadeIn(tween(130)),
+    enter = slideInHorizontally(tween(enterDur)) { -it } + fadeIn(tween(enterDur)),
     exit = slideOutHorizontally(tween(130)) { -it } + fadeOut(tween(100)),
     modifier = modifier,
   ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val appsByPkg = remember(allApps) { allApps.associateBy { it.packageName } }
-    val fontFamily = font.toFontFamily()
-    val visuals = LocalLawncherVisuals.current
-    val accentColor = visuals.accentColor
+    val fontFamily = studioFontFamily(studioConfig.typography.displayFontName)
+    val bodyFontFamily = studioFontFamily(studioConfig.typography.bodyFontName)
+    val studioInk = studioConfig.typography.inkColorArgb.toStudioColor()
+    val studioMuted = studioConfig.typography.mutedColorArgb.toStudioColor()
+    val accentColor = studioConfig.button.fillColorArgb.toStudioColor()
+    val onAccentColor = studioConfig.button.textColorArgb.toStudioColor()
+    val controlShape = RoundedCornerShape(studioConfig.button.cornerRadiusDp.coerceIn(0f, 999f).dp)
     val currentOnClose by rememberUpdatedState(onClose)
 
     var rearrangeMode by remember { mutableStateOf(false) }
@@ -174,7 +180,7 @@ fun LeftFoldersDrawer(
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .background(visuals.drawerGradient)
+          .background(studioBackgroundBrush(studioConfig))
           .pointerInput(closeDragPx, closeFlingPx) {
             val velocityTracker = VelocityTracker()
             awaitEachGesture {
@@ -218,10 +224,10 @@ fun LeftFoldersDrawer(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Widgets & Apps",
+              text = if (studioConfig.typography.uppercaseHeadings) "WIDGETS & APPS" else "Widgets & Apps",
               fontFamily = fontFamily,
-              color = visuals.textPrimary,
-              fontSize = 20.sp,
+              color = studioInk,
+              fontSize = (20f * studioConfig.typography.scale).coerceIn(17f, 24f).sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -230,7 +236,8 @@ fun LeftFoldersDrawer(
               text =
                 if (rearrangeMode) "Tap arrows to reorder or adjust widget shape"
                 else "Swipe left anytime to return to wallpaper",
-              color = visuals.textSecondary,
+              fontFamily = bodyFontFamily,
+              color = studioMuted,
               fontSize = 11.sp,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -239,8 +246,8 @@ fun LeftFoldersDrawer(
 
           Surface(
             onClick = onOpenCustomize,
-            shape = visuals.controlShape,
-            color = visuals.accentColor,
+            shape = controlShape,
+            color = accentColor,
             modifier =
               Modifier.heightIn(min = 42.dp)
                 .testTag("left_panel_customize_btn"),
@@ -253,12 +260,13 @@ fun LeftFoldersDrawer(
               Icon(
                 imageVector = Icons.Rounded.Tune,
                 contentDescription = "Open LAWNCHER Customize",
-                tint = visuals.onAccentColor,
+                tint = onAccentColor,
                 modifier = Modifier.size(16.dp),
               )
               Text(
                 text = "Customize",
-                color = visuals.onAccentColor,
+                fontFamily = bodyFontFamily,
+                color = onAccentColor,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -276,24 +284,32 @@ fun LeftFoldersDrawer(
               contentAlignment = Alignment.Center,
               modifier =
                 Modifier.size(40.dp)
-                  .clip(CircleShape)
-                  .background(Color.White.copy(alpha = 0.10f)),
+                  .clip(controlShape)
+                  .background(studioConfig.card.elevatedColorArgb.toStudioColor().copy(alpha = 0.85f))
+                  .border(1.dp, studioConfig.card.borderColorArgb.toStudioColor(), controlShape),
             ) {
               Icon(
                 Icons.Rounded.Close,
                 contentDescription = "Close widgets panel",
-                tint = Color.White,
+                tint = studioInk,
                 modifier = Modifier.size(19.dp),
               )
             }
           }
         }
 
-        // Action strip right below title for Add & Edit controls with generous touch targets
+        // Modular Studio Clock Banner inside Left Wing
+        Box(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = studioConfig.shape.outerPaddingDp.coerceIn(12f, 22f).dp, vertical = 4.dp)
+        ) {
+          ModularStudioClockBanner(config = studioConfig)
+        }
+
+        // Action strip right below clock for Add & Edit controls with generous touch targets
         Row(
           modifier =
             Modifier.fillMaxWidth()
-              .padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 8.dp),
+              .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -302,11 +318,11 @@ fun LeftFoldersDrawer(
               addDialogTab = 0
               showAddDialog = true
             },
-            shape = visuals.controlShape,
-            color = visuals.cardElevatedColor,
+            shape = controlShape,
+            color = studioConfig.card.elevatedColorArgb.toStudioColor(),
             modifier =
               Modifier.heightIn(min = 48.dp)
-                .border(visuals.borderWidth, visuals.borderActiveColor.copy(alpha = 0.65f), visuals.controlShape)
+                .border(studioConfig.card.borderWidthDp.coerceAtLeast(1f).dp, accentColor.copy(alpha = 0.55f), controlShape)
                 .testTag("left_panel_add_widget_btn"),
           ) {
             Row(
@@ -314,18 +330,19 @@ fun LeftFoldersDrawer(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
               modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-              Icon(Icons.Rounded.Add, contentDescription = "Add widget or cluster", tint = Color.White, modifier = Modifier.size(18.dp))
-              Text("Add", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+              Icon(Icons.Rounded.Add, contentDescription = "Add widget or cluster", tint = studioInk, modifier = Modifier.size(18.dp))
+              Text("Add", fontFamily = bodyFontFamily, color = studioInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
           }
 
           if (hasFeedItems) {
             Surface(
               onClick = { rearrangeMode = !rearrangeMode },
-              shape = visuals.controlShape,
-              color = if (rearrangeMode) visuals.accentColor else visuals.cardColor,
+              shape = controlShape,
+              color = if (rearrangeMode) accentColor else studioConfig.card.fillColorArgb.toStudioColor(),
               modifier =
                 Modifier.heightIn(min = 48.dp)
+                  .border(studioConfig.card.borderWidthDp.dp, studioConfig.card.borderColorArgb.toStudioColor(), controlShape)
                   .testTag("left_panel_rearrange_btn"),
             ) {
               Row(
@@ -336,12 +353,13 @@ fun LeftFoldersDrawer(
                 Icon(
                   imageVector = if (rearrangeMode) Icons.Rounded.Check else Icons.Rounded.SwapVert,
                   contentDescription = if (rearrangeMode) "Done editing widgets" else "Reorder widgets",
-                  tint = if (rearrangeMode) visuals.onAccentColor else visuals.textPrimary,
+                  tint = if (rearrangeMode) onAccentColor else studioInk,
                   modifier = Modifier.size(18.dp),
                 )
                 Text(
                   text = if (rearrangeMode) "Done" else "Reorder",
-                  color = if (rearrangeMode) visuals.onAccentColor else visuals.textPrimary,
+                  fontFamily = bodyFontFamily,
+                  color = if (rearrangeMode) onAccentColor else studioInk,
                   fontSize = 13.sp,
                   fontWeight = FontWeight.Medium,
                 )
@@ -355,20 +373,16 @@ fun LeftFoldersDrawer(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentAlignment = Alignment.Center,
           ) {
+            val emptyShape = studioShape(studioConfig.card.cornerRadiusDp, studioConfig.card.layout)
             Surface(
-              shape = RoundedCornerShape(28.dp),
-              color = Color.Transparent,
+              shape = emptyShape,
+              color = studioConfig.card.fillColorArgb.toStudioColor().copy(alpha = studioConfig.card.opacity),
               modifier =
                 Modifier.fillMaxWidth()
                   .padding(horizontal = 24.dp)
                   .widthIn(max = 400.dp)
-                  .clip(RoundedCornerShape(28.dp))
-                  .background(
-                    Brush.verticalGradient(
-                      listOf(Color(0xFF151B29).copy(alpha = 0.88f), Color(0xFF0C1019).copy(alpha = 0.94f))
-                    )
-                  )
-                  .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
+                  .clip(emptyShape)
+                  .border(studioConfig.card.borderWidthDp.dp, studioConfig.card.borderColorArgb.toStudioColor(), emptyShape)
                   .testTag("left_panel_empty_state"),
             ) {
               Column(
@@ -379,9 +393,9 @@ fun LeftFoldersDrawer(
                 Box(
                   modifier =
                     Modifier.size(60.dp)
-                      .clip(RoundedCornerShape(20.dp))
+                      .clip(studioShape(studioConfig.shape.controlRadiusDp.coerceAtMost(20f), studioConfig.card.layout))
                       .background(accentColor.copy(alpha = 0.18f))
-                      .border(1.dp, accentColor.copy(alpha = 0.42f), RoundedCornerShape(20.dp)),
+                      .border(1.dp, accentColor.copy(alpha = 0.42f), studioShape(studioConfig.shape.controlRadiusDp.coerceAtMost(20f), studioConfig.card.layout)),
                   contentAlignment = Alignment.Center,
                 ) {
                   Icon(Icons.Rounded.Widgets, contentDescription = null, tint = accentColor, modifier = Modifier.size(28.dp))
@@ -389,14 +403,15 @@ fun LeftFoldersDrawer(
                 Text(
                   text = "App Clusters & Widgets",
                   fontFamily = fontFamily,
-                  color = Color.White,
+                  color = studioInk,
                   fontSize = 18.sp,
                   fontWeight = FontWeight.SemiBold,
                   textAlign = TextAlign.Center,
                 )
                 Text(
                   text = "Place Android AppWidgets or App Clusters in a clean vertical feed. Swipe left anytime to return to your wallpaper.",
-                  color = Color(0xFF9CA3AF),
+                  fontFamily = bodyFontFamily,
+                  color = studioMuted,
                   fontSize = 13.sp,
                   textAlign = TextAlign.Center,
                 )
@@ -406,7 +421,8 @@ fun LeftFoldersDrawer(
                     addDialogTab = 0
                     showAddDialog = true
                   },
-                  shape = CircleShape,
+                  shape = controlShape,
+                  colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = onAccentColor),
                   contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
                   modifier = Modifier.testTag("left_panel_empty_add_btn"),
                 ) {
@@ -433,11 +449,11 @@ fun LeftFoldersDrawer(
                   folder.packages.mapNotNull { pkg -> appsByPkg[pkg] }
                 }
               val folderBg =
-                folder.bgColorArgb.toComposeColor().copy(
-                  alpha = (folder.bgAlpha * dashboardSettings.cardAlpha).coerceIn(0.32f, 0.94f)
+                studioConfig.card.fillColorArgb.toStudioColor().copy(
+                  alpha = (studioConfig.card.opacity * dashboardSettings.cardAlpha).coerceIn(0.45f, 0.98f)
                 )
-              val folderAccent = folder.accentColorArgb.toComposeColor()
-              val cardShape = RoundedCornerShape(folder.cornerRadiusDp.coerceIn(12f, 32f).dp)
+              val folderAccent = accentColor
+              val cardShape = studioShape(studioConfig.card.cornerRadiusDp, studioConfig.card.layout)
               val cols = folder.columns.coerceIn(2, 4)
 
               Surface(
@@ -446,11 +462,11 @@ fun LeftFoldersDrawer(
                 modifier =
                   Modifier.fillMaxWidth()
                     .clip(cardShape)
-                    .border(1.dp, folderAccent.copy(alpha = 0.28f), cardShape)
+                    .border(studioConfig.card.borderWidthDp.dp, studioConfig.card.borderColorArgb.toStudioColor(), cardShape)
                     .testTag("folder_card_${folder.id}"),
               ) {
                 Column(
-                  modifier = Modifier.fillMaxWidth().padding(14.dp),
+                  modifier = Modifier.fillMaxWidth().padding((studioConfig.card.paddingDp * studioConfig.shape.spacingScale).coerceIn(10f, 22f).dp),
                   verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                   Row(
@@ -470,9 +486,9 @@ fun LeftFoldersDrawer(
                         modifier = Modifier.size(17.dp),
                       )
                       Text(
-                        text = folder.name,
+                        text = if (studioConfig.typography.uppercaseHeadings) folder.name.uppercase() else folder.name,
                         fontFamily = fontFamily,
-                        color = Color.White,
+                        color = studioInk,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -583,8 +599,8 @@ fun LeftFoldersDrawer(
             // 2. Placed Android AppWidgets & Custom Widgets in Infinite Vertical Column
             itemsIndexed(orderedWidgets, key = { _, w -> "w_${w.id}" }, contentType = { _, _ -> "widget" }) { index, widget ->
               val contentHeight = widget.heightDp.coerceIn(116f, 320f)
-              val cardShape = deckCardShape(widget.widgetShape, widget.cornerRadiusDp)
-              val cardAlpha = (widget.alpha * dashboardSettings.cardAlpha).coerceIn(0.30f, 0.96f)
+              val cardShape = studioShape(studioConfig.widget.radiusDp, studioConfig.card.layout)
+              val cardAlpha = (studioConfig.widget.bgOpacity * dashboardSettings.cardAlpha).coerceIn(0.42f, 0.98f)
               val widthModifier =
                 when (widget.orientation) {
                   WidgetOrientation.HORIZONTAL -> Modifier.fillMaxWidth()
@@ -595,23 +611,15 @@ fun LeftFoldersDrawer(
               Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Surface(
                   shape = cardShape,
-                  color = Color.Transparent,
+                  color = studioConfig.card.fillColorArgb.toStudioColor().copy(alpha = cardAlpha),
                   modifier =
                     widthModifier
                       .clip(cardShape)
-                      .background(
-                        Brush.verticalGradient(
-                          listOf(
-                            Color(0xFF161C2B).copy(alpha = cardAlpha),
-                            Color(0xFF0C1018).copy(alpha = (cardAlpha + 0.08f).coerceAtMost(0.98f)),
-                          )
-                        )
-                      )
                       .then(
                         if (rearrangeMode) {
                           Modifier.border(1.5.dp, accentColor.copy(alpha = 0.9f), cardShape)
-                        } else if (dashboardSettings.showCardBorders) {
-                          Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), cardShape)
+                        } else if (dashboardSettings.showCardBorders || studioConfig.widget.borderWidthDp > 0f) {
+                          Modifier.border(studioConfig.widget.borderWidthDp.coerceAtLeast(1f).dp, studioConfig.card.borderColorArgb.toStudioColor(), cardShape)
                         } else {
                           Modifier
                         }
@@ -624,14 +632,15 @@ fun LeftFoldersDrawer(
                       modifier =
                         Modifier.fillMaxWidth()
                           .height(38.dp)
-                          .background(Color.White.copy(alpha = 0.04f))
+                          .background(studioConfig.card.elevatedColorArgb.toStudioColor().copy(alpha = 0.55f))
                           .padding(horizontal = 12.dp),
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                       Text(
                         text = widget.label.ifBlank { widget.widgetType.displayName },
-                        color = Color.White.copy(alpha = 0.88f),
+                        fontFamily = bodyFontFamily,
+                        color = studioInk.copy(alpha = 0.90f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -765,35 +774,32 @@ fun LeftFoldersDrawer(
           }
         }
 
-        // Bottom balanced Studio action pills
+        // Bottom balanced Studio action bar styled by modular navigation config
         Row(
           modifier =
             Modifier.fillMaxWidth()
-              .padding(horizontal = 18.dp, vertical = 12.dp),
-          horizontalArrangement = Arrangement.Center,
+              .padding(horizontal = 16.dp, vertical = 10.dp)
+              .clip(studioShape(studioConfig.shape.cardRadiusDp.coerceAtMost(24f), studioConfig.card.layout))
+              .background(studioConfig.navigation.bgColorArgb.toStudioColor().copy(alpha = studioConfig.navigation.bgOpacity))
+              .border(1.dp, studioConfig.card.borderColorArgb.toStudioColor(), studioShape(studioConfig.shape.cardRadiusDp.coerceAtMost(24f), studioConfig.card.layout))
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+          horizontalArrangement = Arrangement.spacedBy(studioConfig.navigation.itemSpacingDp.coerceIn(6f, 16f).dp, Alignment.CenterHorizontally),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          FilledTonalButton(
+          ModularStudioButton(
+            text = "Widget Studio",
+            config = studioConfig,
             onClick = onOpenWidgetsStudio,
-            shape = CircleShape,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            modifier = Modifier.height(38.dp),
-          ) {
-            Icon(Icons.Rounded.Widgets, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Widget Studio", fontSize = 12.sp)
-          }
-          Spacer(Modifier.width(10.dp))
-          FilledTonalButton(
+            primary = false,
+            modifier = Modifier.weight(1f),
+          )
+          ModularStudioButton(
+            text = "App Clusters",
+            config = studioConfig,
             onClick = onOpenFoldersStudio,
-            shape = CircleShape,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            modifier = Modifier.height(38.dp),
-          ) {
-            Icon(Icons.Rounded.GridView, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("App Clusters", fontSize = 12.sp)
-          }
+            primary = true,
+            modifier = Modifier.weight(1f),
+          )
         }
       }
     }
