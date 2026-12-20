@@ -47,8 +47,8 @@ fun StudioLeftWingPreviewCard(
       .clip(cardShape)
       .background(studioBackgroundBrush(config))
       .border(1.dp, config.card.borderColorArgb.toStudioColor(), cardShape)
-      .padding(12.dp),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
+      .padding(horizontal = 12.dp, vertical = 10.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -66,7 +66,7 @@ fun StudioLeftWingPreviewCard(
         Text(
           text = sys.name,
           fontFamily = studioFontFamily(config.typography.displayFontName),
-          fontSize = 14.sp,
+          fontSize = 13.sp,
           fontWeight = FontWeight.Bold,
           color = ink,
           maxLines = 1,
@@ -86,17 +86,17 @@ fun StudioLeftWingPreviewCard(
       Text(
         text = if (config.typography.uppercaseHeadings) "DAILY CLUSTER" else "Daily Cluster",
         fontFamily = studioFontFamily(config.typography.displayFontName),
-        fontSize = 12.sp,
+        fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
         color = ink,
       )
-      Spacer(Modifier.height(6.dp))
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+      Spacer(Modifier.height(4.dp))
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
         listOf("Cam", "Chat", "Note", "Map").forEach { app ->
           Box(
             modifier = Modifier
               .weight(1f)
-              .height(30.dp)
+              .height(26.dp)
               .clip(RoundedCornerShape(config.button.cornerRadiusDp.coerceIn(2f, 12f).dp))
               .background(config.card.elevatedColorArgb.toStudioColor())
               .border(1.dp, config.card.borderColorArgb.toStudioColor(), RoundedCornerShape(config.button.cornerRadiusDp.coerceIn(2f, 12f).dp)),

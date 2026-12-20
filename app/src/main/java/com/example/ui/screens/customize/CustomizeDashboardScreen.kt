@@ -335,7 +335,10 @@ fun CustomizeDashboardScreen(
         // 2. Live Preview + Before/After Compare for Left Wing Studio
         if (activeTab != ModularStudioTab.SETTINGS) {
           item(key = "studio_live_left_wing_preview") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.fillMaxWidth().testTag("customize_live_preview_stage"),
+            ) {
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -494,14 +497,13 @@ fun CustomizeDashboardScreen(
           }
         }
 
-        if (activeTab == ModularStudioTab.SETTINGS) {
-          item(key = "theme_showcase_strip") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
+        item(key = "theme_showcase_strip") {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = if (activeTab != ModularStudioTab.SETTINGS) 8.dp else 0.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column {
                   Text(
                     text = "Theme Gallery",
@@ -649,9 +651,8 @@ fun CustomizeDashboardScreen(
                     modifier = Modifier.weight(1f),
                   )
                 }
-                repeat((gridColumns - rowItems.size).coerceAtLeast(0)) {
-                  Spacer(Modifier.weight(1f))
-                }
+              repeat((gridColumns - rowItems.size).coerceAtLeast(0)) {
+                Spacer(Modifier.weight(1f))
               }
             }
           }
