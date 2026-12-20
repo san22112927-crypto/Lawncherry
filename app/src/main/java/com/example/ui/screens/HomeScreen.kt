@@ -203,9 +203,6 @@ fun HomeScreen(
         }
         .pointerInput(edgeTriggerWidthPx, inwardSwipeThresholdPx, flingVelocityThresholdPx, tapSlopPx) {
           val velocityTracker = VelocityTracker()
-          val marginPx = with(density) { 10.dp.toPx() }
-          val topMinPx = with(density) { 48.dp.toPx() }
-          val bottomPadPx = with(density) { 24.dp.toPx() }
           awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
             val cw = currentContainerWidthPx
@@ -213,17 +210,8 @@ fun HomeScreen(
             if (currentIsAppListOpen || currentIsFoldersDrawerOpen || cw <= 0 || ch <= 0) {
               return@awaitEachGesture
             }
-            val touchedInsideHomeWidget =
-              currentHomeWidgets.any { w ->
-                val wPx = (w.widthFraction.coerceIn(0.32f, 0.94f) * cw)
-                val hPx = with(density) { w.heightDp.coerceIn(78f, 340f).dp.toPx() }
-                val maxLeft = (cw - wPx - marginPx).coerceAtLeast(marginPx)
-                val maxTop = (ch - hPx - bottomPadPx).coerceAtLeast(topMinPx)
-                val xPx = (w.xFraction * cw - wPx / 2f).coerceIn(marginPx, maxLeft)
-                val yPx = (w.yFraction * ch - hPx / 2f).coerceIn(topMinPx, maxTop)
-                down.position.x in xPx..(xPx + wPx) && down.position.y in yPx..(yPx + hPx)
-              }
-            if (touchedInsideHomeWidget) return@awaitEachGesture
+            // Ignore touches claimed by the floating quick-access button or A-Z index bar.
+            if (down.isConsumed) return@awaitEachGesture
 
             val downTimeMs = down.uptimeMillis
             val previousTapUpMs = lastScreenTapUpMsState.longValue
@@ -247,17 +235,16 @@ fun HomeScreen(
                     pressDurationMs in 0L..450L &&
                     !gestureConsumedByChild
                 if (isCleanTap) {
-                  // Record tap completion timestamp; a separate leftward swipe within 1000ms opens Left Wing.
+                  // Record tap completion timestamp anywhere on the blank wallpaper.
+                  // A separate horizontal swipe (LEFT or RIGHT) within 1000ms opens the Left Wing.
                   lastScreenTapUpMsState.longValue = upTimeMs
                 } else {
                   val vx = velocityTracker.calculateVelocity().x
-                  if (abs(totalDx) > abs(totalDy) && totalDx < -18f && vx <= -flingVelocityThresholdPx) {
-                    if (armedForLeftWing) {
-                      lastScreenTapUpMsState.longValue = 0L
-                      viewModel.openFoldersDrawer()
-                    } else {
-                      viewModel.openAppList()
-                    }
+                  if (armedForLeftWing && abs(totalDx) > abs(totalDy) && abs(totalDx) > 18f && abs(vx) >= flingVelocityThresholdPx) {
+                    lastScreenTapUpMsState.longValue = 0L
+                    viewModel.openFoldersDrawer()
+                  } else if (!armedForLeftWing && abs(totalDx) > abs(totalDy) && totalDx < -18f && vx <= -flingVelocityThresholdPx) {
+                    viewModel.openAppList()
                   } else if (armedForLeftWing) {
                     lastScreenTapUpMsState.longValue = 0L
                   }
@@ -273,8 +260,9 @@ fun HomeScreen(
               totalDx += dx
               totalDy += dy
               if (abs(totalDx) > abs(totalDy) * 1.15f) {
-                if (armedForLeftWing && totalDx < -inwardSwipeThresholdPx) {
-                  // Exact Left Wing gesture: completed tap anywhere, then separate leftward swipe anywhere within 1 second.
+                if (armedForLeftWing && abs(totalDx) > inwardSwipeThresholdPx) {
+                  // Bidirectional Left Wing gesture across all 3 UIs:
+                  // tap anywhere on wallpaper -> within 1s swipe LEFT or RIGHT anywhere -> open Left Wing.
                   change.consume()
                   lastScreenTapUpMsState.longValue = 0L
                   viewModel.openFoldersDrawer()
@@ -328,19 +316,6 @@ fun HomeScreen(
           }
       )
 
-      HomeSurfaceStage(
-        surface = state.settings.uiSurface,
-        settings = state.settings,
-        apps = state.visibleApps,
-        playback = state.playbackState,
-        onGetCachedIcon = { appItem -> viewModel.getCachedAppIcon(appItem) },
-        onLaunchApp = { appItem -> viewModel.launchAppWithChecks(appItem, activity) },
-        onOpenAppList = viewModel::openAppList,
-        onOpenLeftWidgets = viewModel::openFoldersDrawer,
-        onOpenCustomize = { viewModel.navigateTo(LauncherRoute.Customize) },
-        onOpenUiSwitcher = { viewModel.navigateTo(LauncherRoute.CustomizeSection(CustomizeSectionId.UI_SURFACES)) },
-      )
-
       if (state.settings.secretGesture.enabled && !state.homeArrangeMode) {
         SecretGestureOverlay(
           settings = state.settings.secretGesture,
@@ -352,72 +327,8 @@ fun HomeScreen(
       }
     }
 
-    // 2. Swappable Main-Screen Widget Slots & MusicPlayerCard (cleanly hidden whenever overlays are active)
-    val homeCanvasWidgets = state.homeWidgets
-    Box(
-      modifier =
-        Modifier.fillMaxSize()
-          .graphicsLayer { alpha = if (overlaysVisible) 0f else 1f }
-    ) {
-      WidgetLayer(
-        widgets = homeCanvasWidgets,
-        widgetHost = viewModel.widgetHost,
-        dashboardSettings = state.settings.widgetDashboard,
-        editMode = state.widgetEditMode && !overlaysVisible,
-        playback = state.playbackState,
-        builtInNoteText = state.builtInNoteText,
-        folders = state.folders,
-        usageSummaries = state.usageSummaries,
-        zenActive = viewModel.zenManager.isZenCurrentlyEnforced(state.settings.zenMode),
-        containerWidthPx = containerWidthPx,
-        containerHeightPx = containerHeightPx,
-        onUpdateWidget = viewModel::updatePlacedWidget,
-        onPairWidgetInSlot = { slotLead -> pairTargetSlot = slotLead },
-        onRemoveWidget = viewModel::removePlacedWidget,
-        onUpdateBuiltInNote = { txt -> scope.launch { viewModel.settingsRepo.updateBuiltInNote(txt) } },
-        onPlayPauseMedia = { viewModel.mediaRepo.togglePlayPause() },
-        onLaunchFolderApp = { pkg ->
-          val target = state.allApps.firstOrNull { it.packageName == pkg }
-          if (target != null) viewModel.launchAppWithChecks(target, activity)
-        },
-        onTakeBreakClick = { viewModel.startGlobalUsageBreak(15) },
-        onToggleZenClick = viewModel::toggleZenModeQuick,
-        onPlayWelcomeChime = { viewModel.playWelcomeChimeIfEnabled(forcePreview = true) },
-        onExitEditMode = { viewModel.setHomeArrangeMode(false) },
-      )
-
-      if (!overlaysVisible) {
-        MusicPlayerCard(
-          settings = state.settings.musicPlayer,
-          playback = state.playbackState,
-          hasMediaSessionPermission = state.hasMediaSessionPermission,
-          containerWidthPx = containerWidthPx,
-          containerHeightPx = containerHeightPx,
-          repositionMode = state.homeArrangeMode,
-          onRepositionFinished = { xFrac, yFrac ->
-            scope.launch {
-              viewModel.settingsRepo.updateMusicPlayer { it.copy(xFraction = xFrac, yFraction = yFrac) }
-            }
-          },
-          onPlayPause = { viewModel.mediaRepo.togglePlayPause() },
-          onSkipNext = { viewModel.mediaRepo.skipNext() },
-          onSkipPrevious = { viewModel.mediaRepo.skipPrevious() },
-          onToggleMode = {
-            scope.launch {
-              viewModel.settingsRepo.updateMusicPlayer { current ->
-                current.copy(
-                  mode =
-                    if (current.mode == MusicPlayerMode.COMPACT) MusicPlayerMode.EXPANDED
-                    else MusicPlayerMode.COMPACT
-                )
-              }
-            }
-          },
-          onOpenPlayerApp = { viewModel.mediaRepo.openActiveMediaApp() },
-          onGrantMediaAccess = { viewModel.openNotificationAccessSettings() },
-        )
-      }
-    }
+    // 2. Main wing stays intentionally blank across all 3 UIs (no widgets or media cards).
+    // All widgets, folders & customization live cleanly inside the Left Wing drawer.
 
     if (!overlaysVisible) {
 

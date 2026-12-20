@@ -54,6 +54,7 @@ import com.example.model.FloatingGestureSlot
 import com.example.model.InstalledApp
 import com.example.model.VisualEffectStyle
 import com.example.model.toComposeColor
+import com.example.ui.theme.LocalLawncherVisuals
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -109,16 +110,18 @@ fun FloatingShortcutButton(
       label = "fb_scale",
     )
 
+  val visuals = LocalLawncherVisuals.current
   val buttonShape: Shape =
-    when (settings.shape) {
-      ButtonShape.CIRCLE -> CircleShape
-      ButtonShape.SQUIRCLE -> RoundedCornerShape(18.dp)
-      ButtonShape.PILL -> RoundedCornerShape(50)
-      ButtonShape.DIAMOND -> RoundedCornerShape(12.dp)
+    when {
+      settings.shape == ButtonShape.DIAMOND -> RoundedCornerShape(12.dp)
+      settings.shape == ButtonShape.PILL -> RoundedCornerShape(50)
+      settings.shape == ButtonShape.SQUIRCLE -> RoundedCornerShape(visuals.cardCornerRadius.coerceAtMost(18.dp))
+      visuals.uppercaseMicroLabels -> RoundedCornerShape(14.dp) // UI 3 DoMORE architectural square-rounded quick button
+      else -> CircleShape
     }
 
-  val baseColor = settings.colorArgb.toComposeColor().copy(alpha = settings.alpha.coerceIn(0.25f, 1f))
-  val iconColor = settings.iconColorArgb.toComposeColor()
+  val baseColor = visuals.accentColor.copy(alpha = settings.alpha.coerceIn(0.82f, 1f))
+  val iconColor = visuals.onAccentColor
 
   val baseX = minSafeX + (settings.xFraction.coerceIn(0f, 1f) * rangeX) + dragOffsetX
   val baseY = minSafeY + (settings.yFraction.coerceIn(0f, 1f) * rangeY) + dragOffsetY

@@ -100,17 +100,34 @@ class ExampleRobolectricTest {
       composeRule.waitForIdle()
     }
 
-    // Customize button is moved off the main wing into the upper left wing
+    // Main wing is completely blank across all UIs: no Customize button, no surface stage cards, no widgets
     composeRule.onAllNodesWithTag("home_customize_button").assertCountEquals(0)
+    composeRule.onAllNodesWithTag("home_surface_stage_HUME_GLASS").assertCountEquals(0)
+    composeRule.onAllNodesWithTag("home_surface_stage_ZEST_CHARCOAL").assertCountEquals(0)
+    composeRule.onAllNodesWithTag("home_surface_stage_DOMORE_LIME").assertCountEquals(0)
 
-    // Bare swipe right without tapping the left handle must NOT open Left Widgets drawer
+    // Bare swipe right without tapping first must NOT open Left Wing
     composeRule.onNodeWithTag("home_screen").performTouchInput { swipeRight() }
     composeRule.mainClock.advanceTimeBy(300L)
     composeRule.waitForIdle()
     composeRule.onAllNodesWithTag("folders_drawer_overlay").assertCountEquals(0)
 
-    // Exact Left Wing gesture: tap anywhere on home screen, then within 1s perform a separate leftward swipe anywhere
+    // Bidirectional Left Wing gesture (RIGHT): tap anywhere on wallpaper, then within 1s swipe RIGHT anywhere
     composeRule.onAllNodesWithTag("left_closet_handle").assertCountEquals(0)
+    composeRule.onNodeWithTag("home_screen").performTouchInput { click(center) }
+    composeRule.mainClock.advanceTimeBy(250L)
+    composeRule.onNodeWithTag("home_screen").performTouchInput { swipeRight() }
+    composeRule.mainClock.advanceTimeBy(300L)
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("folders_drawer_overlay").assertIsDisplayed()
+
+    // Close Left Wing and verify LEFT direction also opens Left Wing after a tap
+    composeRule.onNodeWithTag("folders_drawer_overlay").performTouchInput { swipeLeft() }
+    composeRule.mainClock.advanceTimeBy(300L)
+    composeRule.waitUntil(timeoutMillis = 5_000L) {
+      composeRule.onAllNodes(hasTestTag("folders_drawer_overlay")).fetchSemanticsNodes().isEmpty()
+    }
+    composeRule.mainClock.advanceTimeBy(1200L)
     composeRule.onNodeWithTag("home_screen").performTouchInput { click(center) }
     composeRule.mainClock.advanceTimeBy(250L)
     composeRule.onNodeWithTag("home_screen").performTouchInput { swipeLeft() }

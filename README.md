@@ -14,7 +14,7 @@ Minimalist Niagara-inspired Android launcher restored from the original Kotlin/C
 2. **Left Wing (Widget Closet & App Folders)**
    - Preserves all original Left Wing widgets, app clusters/folders, add dialog, rearrange mode, quick actions, and swipe-left-to-close gesture.
    - **Customize** action is clearly labeled and accessible inside the Left Wing header (`left_panel_customize_btn`).
-   - **New opening gesture**: tap anywhere on the usable launcher screen, then within **1 second** perform a **separate leftward swipe** starting anywhere on the usable launcher screen (no edge-only zone, floating button, or handle).
+   - **Main wing & Left Wing gesture**: Across all 3 UIs, the main wing stays blank with just the wallpaper, clock, A–Z index, and the themed quick-access button (no widgets or media cards). Tap anywhere on the wallpaper, then within **1 second** perform a **separate horizontal swipe LEFT or RIGHT** starting anywhere on the wallpaper to open the Left Wing.
 
 3. **Right Wing & App Drawer**
    - Original direct leftward swipe (without a preceding tap in the last 1 second) continues to open the Right Wing App Drawer.

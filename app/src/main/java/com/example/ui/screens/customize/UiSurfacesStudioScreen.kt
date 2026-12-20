@@ -132,18 +132,26 @@ fun UiSurfacesStudioScreen(
             onRepositionFinished = { _, _ -> },
           )
         }
-        HomeSurfaceStage(
-          surface = previewSurface,
-          settings = state.settings,
-          apps = state.visibleApps,
-          playback = state.playbackState,
-          onGetCachedIcon = { viewModel.getCachedAppIcon(it) },
-          onLaunchApp = {},
-          onOpenAppList = {},
-          onOpenLeftWidgets = {},
-          onOpenCustomize = {},
-          onOpenUiSwitcher = {},
-        )
+        // Blank main-wing preview matching the real launcher: wallpaper + clock + themed quick-access button
+        val previewTokens = remember(previewSurface) { resolveLawncherVisuals(previewSurface) }
+        val previewBtnShape = if (previewTokens.uppercaseMicroLabels) RoundedCornerShape(12.dp) else CircleShape
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier =
+            Modifier.align(Alignment.BottomEnd)
+              .padding(end = 26.dp, bottom = 18.dp)
+              .size(44.dp)
+              .clip(previewBtnShape)
+              .background(previewTokens.accentColor)
+              .border(previewTokens.borderWidth, previewTokens.borderActiveColor, previewBtnShape),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = "Quick Access Button Preview",
+            tint = previewTokens.onAccentColor,
+            modifier = Modifier.size(20.dp),
+          )
+        }
         Surface(
           shape = CircleShape,
           color = Color(0xCC090B0E),
@@ -164,7 +172,7 @@ fun UiSurfacesStudioScreen(
       }
 
       Text(
-        text = "Switching interfaces updates all screens, wings, drawers, widgets & studios immediately without resetting your data.",
+        text = "Main wing stays clean with just wallpaper, clock & quick-access button. Tap anywhere, then swipe left or right within 1s to open the Left Wing.",
         color = visuals.textSecondary,
         fontSize = 12.sp,
         lineHeight = 16.sp,
