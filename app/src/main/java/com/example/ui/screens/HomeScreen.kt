@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -153,7 +154,7 @@ fun HomeScreen(
   val flingVelocityThresholdPx = with(density) { 420.dp.toPx() }
 
   // Consecutive Left Wing gesture state:
-  // Tap anywhere -> within 1000ms perform a separate leftward swipe anywhere -> opens Left Wing.
+  // Tap anywhere on wallpaper -> within 1000ms perform a separate swipe (LEFT or RIGHT) anywhere -> opens Left Wing.
   val lastScreenTapUpMsState = remember { mutableLongStateOf(0L) }
   val leftWingTapWindowMs = 1000L
   val tapSlopPx = with(density) { 14.dp.toPx() }
@@ -163,9 +164,20 @@ fun HomeScreen(
     }
   }
 
+  val layoutDirection = LocalLayoutDirection.current
+  val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
+  val safeLeftPx = with(density) { safeInsets.calculateLeftPadding(layoutDirection).toPx() }
+  val safeRightPx = with(density) { safeInsets.calculateRightPadding(layoutDirection).toPx() }
+  val safeTopPx = with(density) { safeInsets.calculateTopPadding().toPx() }
+  val safeBottomPx = with(density) { safeInsets.calculateBottomPadding().toPx() }
+
   val currentIsAppListOpen by rememberUpdatedState(state.isAppListOpen)
   val currentIsFoldersDrawerOpen by rememberUpdatedState(state.isFoldersDrawerOpen)
-  val currentHomeWidgets by rememberUpdatedState(state.homeWidgets)
+  val currentFloatingButton by rememberUpdatedState(state.settings.floatingButton)
+  val currentSafeLeftPx by rememberUpdatedState(safeLeftPx)
+  val currentSafeRightPx by rememberUpdatedState(safeRightPx)
+  val currentSafeTopPx by rememberUpdatedState(safeTopPx)
+  val currentSafeBottomPx by rememberUpdatedState(safeBottomPx)
   val currentContainerWidthPx by rememberUpdatedState(containerWidthPx)
   val currentContainerHeightPx by rememberUpdatedState(containerHeightPx)
 
@@ -210,12 +222,32 @@ fun HomeScreen(
             if (currentIsAppListOpen || currentIsFoldersDrawerOpen || cw <= 0 || ch <= 0) {
               return@awaitEachGesture
             }
-            // Ignore touches claimed by the floating quick-access button or A-Z index bar.
-            if (down.isConsumed) return@awaitEachGesture
+            // Skip touches starting inside the floating quick-access button bounds.
+            // Do NOT abort on down.isConsumed because the wallpaper detectTapGestures child consumes down on Main.
+            val fb = currentFloatingButton
+            if (fb.enabled) {
+              val fbSizePx = fb.sizeDp.coerceIn(48f, 88f).dp.toPx()
+              val edgeMarginPx = 18.dp.toPx()
+              val extraBottomPx = 4.dp.toPx()
+              val minSafeX = currentSafeLeftPx + edgeMarginPx
+              val maxSafeX = (cw - currentSafeRightPx - edgeMarginPx - fbSizePx).coerceAtLeast(minSafeX)
+              val minSafeY = currentSafeTopPx + edgeMarginPx
+              val maxSafeY = (ch - currentSafeBottomPx - (edgeMarginPx + extraBottomPx) - fbSizePx).coerceAtLeast(minSafeY)
+              val rangeX = (maxSafeX - minSafeX).coerceAtLeast(1f)
+              val rangeY = (maxSafeY - minSafeY).coerceAtLeast(1f)
+              val fbLeft = (minSafeX + fb.xFraction.coerceIn(0f, 1f) * rangeX).coerceIn(minSafeX, maxSafeX)
+              val fbTop = (minSafeY + fb.yFraction.coerceIn(0f, 1f) * rangeY).coerceIn(minSafeY, maxSafeY)
+              if (
+                down.position.x in fbLeft..(fbLeft + fbSizePx) &&
+                  down.position.y in fbTop..(fbTop + fbSizePx)
+              ) {
+                return@awaitEachGesture
+              }
+            }
 
             val downTimeMs = down.uptimeMillis
             val previousTapUpMs = lastScreenTapUpMsState.longValue
-            val armedForLeftWing = previousTapUpMs > 0L && (downTimeMs - previousTapUpMs) in 1L..leftWingTapWindowMs
+            val armedForLeftWing = previousTapUpMs > 0L && (downTimeMs - previousTapUpMs) in 0L..leftWingTapWindowMs
             val startOnRightSide = down.position.x >= (cw - edgeTriggerWidthPx)
             velocityTracker.resetTracking()
             velocityTracker.addPosition(downTimeMs, down.position)
